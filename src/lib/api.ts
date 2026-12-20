@@ -5,18 +5,27 @@
 
 import {
   AttendanceDayRecord,
+  DailyTimeBlockConfig,
   ErrorCategoryRecord,
+  LectureCourseVariant,
+  LectureItem,
   MockTestRecord,
   PlanPreview,
   QuestionAttempt,
+  ReadinessSummary,
   StudyTask,
+  SubjectMetadata,
+  TimeBucket,
 } from "@/domain/types";
 
 export interface AppStateData {
   today: string;
   profile: any;
+  subjects: SubjectMetadata[];
+  timeBlocks: DailyTimeBlockConfig;
   tasks: StudyTask[];
-  courses: any[];
+  courses: LectureCourseVariant[];
+  lectures: LectureItem[];
   assignments: any[];
   activeSession: any;
   mocks: MockTestRecord[];
@@ -25,6 +34,7 @@ export interface AppStateData {
   dayOverrides: any[];
   dayCapacities: any[];
   feasibility: any;
+  readiness: ReadinessSummary;
   planVersions: any[];
   questions?: any[];
   attempts?: QuestionAttempt[];
@@ -180,5 +190,134 @@ export async function askGeminiAssistant(prompt: string, model?: string): Promis
   });
   const json = await res.json();
   if (!json.success) throw new Error(json.error || "Failed to contact Gemini");
+  return json.data;
+}
+
+// --- V2 Course, Lecture, Timestamp, Attempt & TimeBlock APIs ---
+
+export async function selectCourseVariant(courseId: string): Promise<LectureCourseVariant[]> {
+  const res = await fetch("/api/courses", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "select", courseId }),
+  });
+  const json = await res.json();
+  if (!json.success) throw new Error(json.error || "Failed to switch course variant");
+  return json.data;
+}
+
+export async function updateCourse(
+  courseId: string,
+  updates: Partial<LectureCourseVariant> & { rebalanceLectures?: boolean }
+): Promise<LectureCourseVariant> {
+  const res = await fetch("/api/courses", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ courseId, ...updates }),
+  });
+  const json = await res.json();
+  if (!json.success) throw new Error(json.error || "Failed to update course");
+  return json.data;
+}
+
+export async function updateLecture(
+  id: string,
+  updates: Partial<LectureItem> & { rebalanceCourseRemaining?: boolean }
+): Promise<{ lecture: LectureItem; courseLectures: LectureItem[] }> {
+  const res = await fetch("/api/lectures", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id, ...updates }),
+  });
+  const json = await res.json();
+  if (!json.success) throw new Error(json.error || "Failed to update lecture");
+  return json.data;
+}
+
+export async function createLecture(lecture: Omit<LectureItem, "id">): Promise<LectureItem> {
+  const res = await fetch("/api/lectures", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(lecture),
+  });
+  const json = await res.json();
+  if (!json.success) throw new Error(json.error || "Failed to create lecture");
+  return json.data;
+}
+
+export async function saveTaskTimestamp(
+  id: string,
+  stoppedAtSeconds: number,
+  options?: { markComplete?: boolean; newTotalSeconds?: number }
+): Promise<StudyTask> {
+  const res = await fetch("/api/tasks", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id,
+      action: "save_timestamp",
+      stoppedAtSeconds,
+      ...options,
+    }),
+  });
+  const json = await res.json();
+  if (!json.success) throw new Error(json.error || "Failed to save timestamp");
+  return json.data;
+}
+
+export async function recordQuestionAttempt(
+  attempt: Omit<QuestionAttempt, "id" | "userId"> & {
+    createRevisionTask?: boolean;
+    errorCategory?: ErrorCategoryRecord["errorCategory"];
+  }
+): Promise<{ data: QuestionAttempt; revision?: any }> {
+  const res = await fetch("/api/attempts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(attempt),
+  });
+  const json = await res.json();
+  if (!json.success) throw new Error(json.error || "Failed to save attempt");
+  return { data: json.data, revision: json.revision };
+}
+
+export async function createRevisionFromAttempt(
+  attemptId: string,
+  options?: {
+    errorCategory?: ErrorCategoryRecord["errorCategory"];
+    dueLocalDate?: string;
+    timeBucket?: TimeBucket;
+    estimatedMinutes?: number;
+    correctionNotes?: string;
+  }
+): Promise<{ errorItem: ErrorCategoryRecord; revisionTask: StudyTask }> {
+  const res = await fetch("/api/attempts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "to_revision", attemptId, ...options }),
+  });
+  const json = await res.json();
+  if (!json.success) throw new Error(json.error || "Failed to create revision task");
+  return json.data;
+}
+
+export async function deleteQuestionAttempt(id: string): Promise<void> {
+  const res = await fetch(`/api/attempts?id=${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  const json = await res.json();
+  if (!json.success) throw new Error(json.error || "Failed to delete attempt");
+}
+
+export async function updateTimeBlocks(
+  timeBlocks: Partial<DailyTimeBlockConfig>
+): Promise<{ timeBlocks: DailyTimeBlockConfig }> {
+  const res = await fetch("/api/settings", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ timeBlocks }),
+  });
+  const json = await res.json();
+  if (!json.success) throw new Error(json.error || "Failed to save time blocks");
   return json.data;
 }

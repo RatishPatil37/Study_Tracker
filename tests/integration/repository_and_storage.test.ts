@@ -1,13 +1,27 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterAll } from "vitest";
+import fs from "fs";
+import os from "os";
+import path from "path";
 import { StudyOSRepository } from "../../src/data/storage";
 
-describe("StudyOS Relational Storage & Repository (Section 4 & 6)", () => {
+const TEMP_REPO_STORE = path.join(os.tmpdir(), `studyos-repo-test-${Date.now()}.json`);
+
+describe("StudyOS Relational Storage & Repository (V2 Isolated)", () => {
+  beforeEach(() => {
+    process.env.STUDYOS_STORE_FILE = TEMP_REPO_STORE;
+  });
+
+  afterAll(() => {
+    delete process.env.STUDYOS_STORE_FILE;
+    if (fs.existsSync(TEMP_REPO_STORE)) fs.unlinkSync(TEMP_REPO_STORE);
+  });
+
   const uid1 = `test-user-${Date.now()}-1`;
   const uid2 = `test-user-${Date.now()}-2`;
   const repoUser1 = new StudyOSRepository(uid1);
   const repoUser2 = new StudyOSRepository(uid2);
 
-  it("auto-seeds user store with exact facts from specification", () => {
+  it("auto-seeds user store with exact V2 facts and preserves historical 21/100 baseline", () => {
     const profile = repoUser1.getProfile();
     expect(profile.targetExamDate).toBe("2027-02-06");
     expect(profile.historicalBaselineScore).toBe(21);
@@ -23,8 +37,9 @@ describe("StudyOS Relational Storage & Repository (Section 4 & 6)", () => {
     const active = courses.filter((c) => c.selected);
     const totalRuntime = active.reduce((sum, c) => sum + c.sourceRuntimeHours, 0);
     const totalEffective = active.reduce((sum, c) => sum + c.sourceRuntimeHours * c.effectiveMultiplier, 0);
-    expect(totalRuntime).toBe(239);
-    expect(totalEffective).toBe(413.5);
+    // P&S 43 + DBMS 75 + DWM 10 + LA 35 + Algo 35 + Py+DSA 35 + Calc Crash 8 + GA 15 = 256h
+    expect(totalRuntime).toBe(256);
+    expect(totalEffective).toBe(384);
   });
 
   it("strictly enforces multi-user isolation between test-user-1 and test-user-2", () => {

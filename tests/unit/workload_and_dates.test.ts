@@ -2,65 +2,115 @@ import { describe, it, expect } from "vitest";
 import {
   calculateEffectiveMinutes,
   calculateSelectedWorkload,
+  computeCourseProgress,
+  createSeedLecturesV2,
+  formatMinutesHM,
+  formatTimestamp,
+  parseTimestampToSeconds,
+  rebalanceCourseLectures,
   SEED_COURSE_VARIANTS,
 } from "../../src/domain/workload";
 import {
   addDaysIST,
   diffDaysIST,
-  formatDisplayDateIST,
   formatToISTDateString,
   getDayOfWeekIST,
-  getTodayIST,
   isWeekendIST,
   parseISTDate,
 } from "../../src/domain/dates";
 
-describe("Workload and Multiplier Engine (Section 2)", () => {
-  it("computes exactly 239 source runtime hours -> 413.5 effective elapsed hours with default crash course", () => {
+describe("Workload and V2 Course Data Engine", () => {
+  it("matches screenshot exact remaining numbers: P&S/PNC 26h 25m, DBMS ~71h (75h - L1 4h), DWM 10h = 107h 25m (71h 37m @ 1.5x)", () => {
+    const lectures = createSeedLecturesV2();
+    const pStatsCourse = SEED_COURSE_VARIANTS.find((c) => c.id === "course-p-stats")!;
+    const dbmsCourse = SEED_COURSE_VARIANTS.find((c) => c.id === "course-dbms-75h")!;
+    const dwmCourse = SEED_COURSE_VARIANTS.find((c) => c.id === "course-dwm")!;
+
+    const pProg = computeCourseProgress(pStatsCourse, lectures);
+    expect(pProg.totalLectures).toBe(19);
+    expect(pProg.doneLectures).toBe(8);
+    expect(pProg.remainingLectures).toBe(11);
+    expect(pProg.remainingVideoMinutes).toBe(26 * 60 + 25); // 1585m = 26h 25m
+    expect(pProg.remainingRangeLabel).toBe("11 (L9–L19)");
+
+    const dProg = computeCourseProgress(dbmsCourse, lectures);
+    expect(dProg.totalLectures).toBe(21);
+    expect(dProg.doneLectures).toBe(1);
+    expect(dProg.remainingLectures).toBe(20);
+    expect(dProg.remainingVideoMinutes).toBe(71 * 60); // 4260m = 71h
+    expect(dProg.hasEstimated).toBe(true);
+    expect(dProg.remainingRangeLabel).toBe("20 (L2–L21)");
+
+    const dwmProg = computeCourseProgress(dwmCourse, lectures);
+    expect(dwmProg.remainingVideoMinutes).toBe(10 * 60); // 600m = 10h
+
+    const totalRem =
+      pProg.remainingVideoMinutes + dProg.remainingVideoMinutes + dwmProg.remainingVideoMinutes;
+    expect(formatMinutesHM(totalRem)).toBe("107h 25m");
+    expect(formatMinutesHM(totalRem / 1.5)).toBe("71h 37m");
+  });
+
+  it("includes LA 35h, Algo 35h, Python+DSA 35h, and Calculus YT crash course (<=8h default)", () => {
     const workload = calculateSelectedWorkload(SEED_COURSE_VARIANTS);
     expect(workload.warnings).toHaveLength(0);
-    expect(workload.totalSourceHours).toBe(239);
-    expect(workload.totalEffectiveHours).toBe(413.5);
-    expect(workload.activeCourseCount).toBe(8);
+    const la = SEED_COURSE_VARIANTS.find((c) => c.id === "course-la")!;
+    const algo = SEED_COURSE_VARIANTS.find((c) => c.id === "course-algo")!;
+    const py = SEED_COURSE_VARIANTS.find((c) => c.id === "course-py-dsa")!;
+    const calcCrash = SEED_COURSE_VARIANTS.find((c) => c.id === "course-calc-crash")!;
+    const calcFull = SEED_COURSE_VARIANTS.find((c) => c.id === "course-calc")!;
+
+    expect(la.totalLectures).toBe(16);
+    expect(la.sourceRuntimeHours).toBe(35);
+    expect(algo.totalLectures).toBe(17);
+    expect(algo.sourceRuntimeHours).toBe(35);
+    expect(py.totalLectures).toBe(19);
+    expect(py.sourceRuntimeHours).toBe(35);
+    expect(calcCrash.selected).toBe(true);
+    expect(calcCrash.sourceRuntimeHours).toBeLessThanOrEqual(8);
+    expect(calcFull.selected).toBe(false);
   });
 
-  it("computes 296 source runtime hours -> 499 effective hours when full DBMS course is selected", () => {
-    const fullDbmsVariants = SEED_COURSE_VARIANTS.map((c) => {
-      if (c.id === "course-dbms-crash") return { ...c, selected: false };
-      if (c.id === "course-dbms-full") return { ...c, selected: true };
-      return c;
-    });
-
-    const workload = calculateSelectedWorkload(fullDbmsVariants);
-    expect(workload.warnings).toHaveLength(0);
-    expect(workload.totalSourceHours).toBe(296);
-    expect(workload.totalEffectiveHours).toBe(499);
+  it("rebalances DBMS remaining estimated lectures when L1 actual runtime is updated", () => {
+    const lectures = createSeedLecturesV2().map((l) =>
+      l.id === "lec-course-dbms-75h-1"
+        ? { ...l, runtimeMinutes: 210, runtimeSeconds: 210 * 60, isEstimated: false } // 3h 30m actual
+        : l
+    );
+    const rebalanced = rebalanceCourseLectures(lectures, "course-dbms-75h", 75 * 60);
+    const dbmsCourse = SEED_COURSE_VARIANTS.find((c) => c.id === "course-dbms-75h")!;
+    const prog = computeCourseProgress(dbmsCourse, rebalanced);
+    // 75h - 3h 30m = 71h 30m (4290m)
+    expect(prog.remainingVideoMinutes).toBe(71 * 60 + 30);
   });
 
-  it("warns if both crash course and full course are activated simultaneously", () => {
+  it("warns if duplicate variants for the same subject are active simultaneously", () => {
     const bothActive = SEED_COURSE_VARIANTS.map((c) => {
       if (c.id === "course-dbms-full") return { ...c, selected: true };
       return c;
     });
-
     const workload = calculateSelectedWorkload(bothActive);
     expect(workload.warnings.length).toBeGreaterThan(0);
     expect(workload.warnings[0]).toContain("DUPLICATE COURSE SELECTION");
   });
 
+  it("parses and formats flexible video timestamps (1:20 / 2:02 -> 42m left)", () => {
+    expect(parseTimestampToSeconds("1:20")).toBe(80 * 60);
+    expect(parseTimestampToSeconds("2:02")).toBe(122 * 60);
+    expect(parseTimestampToSeconds("1h 20m")).toBe(80 * 60);
+    expect(parseTimestampToSeconds("42m")).toBe(42 * 60);
+    expect(formatTimestamp(80 * 60)).toBe("1:20");
+    expect(formatTimestamp(122 * 60)).toBe("2:02");
+  });
+
   it("multiplies source runtime directly by multiplier without dividing by playback speed", () => {
-    // 35 hours * 2.0 = 70 hours = 4200 minutes
     const effective = calculateEffectiveMinutes(35 * 60, 2.0);
     expect(effective).toBe(4200);
-
-    // Negative minutes throws error
     expect(() => calculateEffectiveMinutes(-10, 1.5)).toThrow();
-    // Multiplier below 1.0 throws error
     expect(() => calculateEffectiveMinutes(60, 0.5)).toThrow();
   });
 });
 
-describe("IST Date Arithmetic (Section 1 & 8)", () => {
+describe("IST Date Arithmetic", () => {
   it("preserves exact calendar date in Asia/Kolkata timezone", () => {
     const d = parseISTDate("2026-10-21");
     expect(formatToISTDateString(d)).toBe("2026-10-21");
@@ -74,19 +124,12 @@ describe("IST Date Arithmetic (Section 1 & 8)", () => {
   });
 
   it("accurately identifies weekends and day of week in IST", () => {
-    // 2026-10-21 is Wednesday (3)
     expect(getDayOfWeekIST("2026-10-21")).toBe(3);
     expect(isWeekendIST("2026-10-21")).toBe(false);
-
-    // 2026-10-24 is Saturday (6)
     expect(getDayOfWeekIST("2026-10-24")).toBe(6);
     expect(isWeekendIST("2026-10-24")).toBe(true);
-
-    // 2026-10-25 is Sunday (0)
     expect(getDayOfWeekIST("2026-10-25")).toBe(0);
     expect(isWeekendIST("2026-10-25")).toBe(true);
-
-    // 2027-01-26 is Tuesday (2), India Republic Day public holiday
     expect(getDayOfWeekIST("2027-01-26")).toBe(2);
     expect(isWeekendIST("2027-01-26")).toBe(false);
   });

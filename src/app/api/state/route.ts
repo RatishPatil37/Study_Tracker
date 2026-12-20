@@ -3,6 +3,7 @@ import { StudyOSRepository } from "@/data/storage";
 import { computeDayCapacity } from "@/domain/calendar";
 import { generateDateRangeIST, getTodayIST } from "@/domain/dates";
 import { computeFeasibility } from "@/domain/forecasting";
+import { computeReadinessSummary } from "@/domain/readiness";
 
 export async function GET(request: NextRequest) {
   try {
@@ -10,8 +11,11 @@ export async function GET(request: NextRequest) {
     const repo = new StudyOSRepository(userId);
 
     const profile = repo.getProfile();
+    const subjects = repo.getSubjects();
+    const timeBlocks = repo.getTimeBlocks();
     const tasks = repo.getTasks();
     const courses = repo.getCourses();
+    const lectures = repo.getLectures();
     const assignments = repo.getAssignments();
     const activeSession = repo.getActiveSession();
     const mocks = repo.getMockTests();
@@ -19,6 +23,7 @@ export async function GET(request: NextRequest) {
     const attendance = repo.getAttendanceRecords();
     const dayOverridesList = repo.getDayOverrides();
     const planVersions = repo.getPlanVersions();
+    const attempts = repo.getQuestionAttempts();
 
     // Build day overrides map
     const dayOverridesMap = new Map<string, { minutes: number; reason: string }>();
@@ -37,24 +42,47 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // Generate daily capacities for the entire planning window
+    // Generate daily capacities anchored cleanly from today -> exam date (never showing expired Oct/Nov cards)
     const today = getTodayIST();
-    const startDate = "2026-10-21";
+    const startDate = today > "2026-10-21" ? today : "2026-10-21";
     const endDate = profile.targetExamDate || "2027-02-06";
-    const dateRange = generateDateRangeIST(startDate, endDate);
+    const dateRange = generateDateRangeIST(
+      startDate <= endDate ? startDate : endDate,
+      endDate
+    );
+
+    const holidayCap =
+      timeBlocks.morningMinutes + timeBlocks.afternoonMinutes + timeBlocks.nightRecallMinutes;
 
     const dayCapacities = dateRange.map((date) =>
       computeDayCapacity(date, {
+        holidayFocusedMinutes: holidayCap || 450,
+        offCollegeWeekdayFocusedMinutes: holidayCap || 450,
         confirmedCollegeDates,
         confirmedLeaveDates,
         dayOverrides: dayOverridesMap,
       })
     );
 
-    // Compute live feasibility forecast
-    const feasibility = computeFeasibility(tasks, dayCapacities, {
-      currentLocalDate: today < startDate ? startDate : today,
-      examDate: endDate,
+    // Compute live feasibility forecast (excluding SmartSight blocked commitments & canceled blobs)
+    const feasibility = computeFeasibility(
+      tasks.filter((t) => !t.isBlockedCommitment),
+      dayCapacities,
+      {
+        currentLocalDate: today,
+        examDate: endDate,
+      }
+    );
+
+    // Compute marks-predictive readiness summary (lectures vs PYQ correct/attempted vs review due vs mock net score)
+    const readiness = computeReadinessSummary({
+      today,
+      subjects,
+      courses,
+      lectures,
+      attempts,
+      errors,
+      mocks,
     });
 
     return NextResponse.json({
@@ -62,8 +90,11 @@ export async function GET(request: NextRequest) {
       data: {
         today,
         profile,
+        subjects,
+        timeBlocks,
         tasks,
         courses,
+        lectures,
         assignments,
         activeSession,
         mocks,
@@ -72,9 +103,10 @@ export async function GET(request: NextRequest) {
         dayOverrides: dayOverridesList,
         dayCapacities,
         feasibility,
+        readiness,
         planVersions,
         questions: repo.getQuestionItems(),
-        attempts: repo.getQuestionAttempts(),
+        attempts,
       },
     });
   } catch (error: any) {

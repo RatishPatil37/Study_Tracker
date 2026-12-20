@@ -1,11 +1,23 @@
 /**
- * StudyOS Workload & Time Multiplier Engine
- * Pure domain logic implementing Section 2 of StudyOS Implementation Plan.
- * Never divides multiplier by playback speed again.
- * Accounts for 239 source runtime hours -> 413.5 effective elapsed hours.
+ * StudyOS Workload, Lecture Runtime & Playback Engine
+ * Pure domain logic separating:
+ *   1. Recorded video time left (exact HH:MM:SS)
+ *   2. Watch time at playback speed (e.g. 1.5x -> recorded / 1.5)
+ *   3. Effective elapsed study time (video * multiplier, never divided by playback speed)
  */
 
-import { LectureCourseVariant, SubjectMetadata } from "./types";
+import { DailyTimeBlockConfig, LectureCourseVariant, LectureItem, SubjectMetadata } from "./types";
+
+export const DEFAULT_TIME_BLOCKS: DailyTimeBlockConfig = {
+  morningMinutes: 150, // 2h 30m
+  afternoonMinutes: 240, // 2:00 - 6:00 p.m. (4h)
+  nightRecallMinutes: 60, // 11:00 p.m. - 12:00 a.m. (1h GATE DA revision)
+  smartSightStart: "21:30", // 9:30 p.m.
+  smartSightEnd: "23:00", // 11:00 p.m.
+  smartSightMinutes: 90, // 1h 30m blocked
+  smartSightLabel: "SmartSight",
+  smartSightEnabled: true,
+};
 
 export interface SeedCourseDef {
   subjectId: string;
@@ -21,7 +33,7 @@ export interface SeedCourseDef {
 }
 
 /**
- * Standard seed subjects and courses specified in Section 1 and Section 2.
+ * Standard seed subjects
  */
 export const SEED_SUBJECTS: SubjectMetadata[] = [
   {
@@ -30,7 +42,7 @@ export const SEED_SUBJECTS: SubjectMetadata[] = [
     code: "LA",
     category: "gate_core",
     baseline: "prior_knowledge",
-    notes: "Prior knowledge from college. Full playlist available.",
+    notes: "Handwritten plan: 16 lectures · 35h recorded.",
   },
   {
     id: "subj-prob-stats",
@@ -38,7 +50,7 @@ export const SEED_SUBJECTS: SubjectMetadata[] = [
     code: "P&S",
     category: "gate_core",
     baseline: "weak",
-    notes: "Weak subject, especially Permutations & Combinations (PnC). Higher priority.",
+    notes: "Weak subject (incl. PNC). Whole course: 19 lectures, L1–L8 done, 11 left (26h 25m).",
   },
   {
     id: "subj-calculus",
@@ -46,7 +58,7 @@ export const SEED_SUBJECTS: SubjectMetadata[] = [
     code: "CALC",
     category: "gate_core",
     baseline: "prior_knowledge",
-    notes: "Prior knowledge from college.",
+    notes: "Low avg weightage (<5 marks). Using YT crash course (<=8h) instead of 35h full playlist.",
   },
   {
     id: "subj-python-dsa",
@@ -54,7 +66,7 @@ export const SEED_SUBJECTS: SubjectMetadata[] = [
     code: "PY_DSA",
     category: "gate_core",
     baseline: "prior_knowledge",
-    notes: "Prior knowledge from college and projects.",
+    notes: "19 lectures · up to 35h recorded, before skipping familiar Python and repeat topics.",
   },
   {
     id: "subj-algorithms",
@@ -62,15 +74,15 @@ export const SEED_SUBJECTS: SubjectMetadata[] = [
     code: "ALGO",
     category: "gate_core",
     baseline: "neutral",
-    notes: "Standard gate core algorithms.",
+    notes: "Handwritten plan: 17 lectures · 35h recorded.",
   },
   {
     id: "subj-dwm",
-    name: "Data Warehousing & Mining",
+    name: "Data Warehousing",
     code: "DWM",
     category: "gate_core",
     baseline: "prior_knowledge",
-    notes: "Prior knowledge from college coursework.",
+    notes: "Full course: 10h recorded.",
   },
   {
     id: "subj-dbms",
@@ -78,7 +90,7 @@ export const SEED_SUBJECTS: SubjectMetadata[] = [
     code: "DBMS",
     category: "gate_core",
     baseline: "weak",
-    notes: "Weak subject. Preferred ~35h crash course over 92h full playlist.",
+    notes: "Weak subject. 21 lectures / 75h total. L1 done (~4h est -> ~71h left; edit L1 actual runtime for exact balance).",
   },
   {
     id: "subj-aptitude",
@@ -96,14 +108,14 @@ export const SEED_SUBJECTS: SubjectMetadata[] = [
     baseline: "prior_knowledge",
     notes: "Previous crash-course completed with some PYQs. Status: lectures_done, NOT mastered.",
   },
-  // ESE subjects
+  // ESE subjects (historical / college records)
   {
     id: "subj-ese-dmm",
     name: "Disaster Management (DMM)",
     code: "DMM",
     category: "ese_only",
     baseline: "prior_knowledge",
-    weightESE: 1, // Easiest
+    weightESE: 1,
     notes: "IA: 19/20, Needs 61/80 in sem exam for 80 total.",
   },
   {
@@ -112,7 +124,7 @@ export const SEED_SUBJECTS: SubjectMetadata[] = [
     code: "DL",
     category: "ese_only",
     baseline: "prior_knowledge",
-    weightESE: 2, // Familiar
+    weightESE: 2,
     notes: "IA: 14/20, Needs 66/80 in sem exam for 80 total.",
   },
   {
@@ -121,7 +133,7 @@ export const SEED_SUBJECTS: SubjectMetadata[] = [
     code: "BDA",
     category: "ese_only",
     baseline: "neutral",
-    weightESE: 4, // New subject
+    weightESE: 4,
     notes: "IA: 15/20, Needs 65/80 in sem exam for 80 total. High ESE weight.",
   },
   {
@@ -130,7 +142,7 @@ export const SEED_SUBJECTS: SubjectMetadata[] = [
     code: "NLP",
     category: "ese_only",
     baseline: "prior_knowledge",
-    weightESE: 2, // Easier
+    weightESE: 2,
     notes: "IA: 18/20, Needs 62/80 in sem exam for 80 total.",
   },
   {
@@ -139,112 +151,563 @@ export const SEED_SUBJECTS: SubjectMetadata[] = [
     code: "GT",
     category: "ese_only",
     baseline: "weak",
-    weightESE: 5, // Confusing, hardest
+    weightESE: 5,
     notes: "IA: 17/20, Needs 63/80 in sem exam for 80 total. High ESE weight.",
   },
 ];
 
 /**
- * Seed Course Variants with exact numbers from Section 2
+ * Reconciled V2 Course Variants matching the screenshot and handwritten plan.
+ * Active defaults:
+ *  - P&S (whole course incl. PNC): 19 lectures (L1–L8 done, L9–L19 = 26h 25m left)
+ *  - DBMS: 21 lectures / 75h (L1 done ~4h est, L2–L21 = ~71h left)
+ *  - DWM: 10h full course
+ *  - Linear Algebra: 16 lectures · 35h
+ *  - Algorithms: 17 lectures · 35h
+ *  - Python + DSA: 19 lectures · up to 35h
+ *  - Calculus: YT Crash Course <=8h (default) vs Full 16L · 35h (alt)
+ *  - General Aptitude: 15h marathons
  */
 export const SEED_COURSE_VARIANTS: LectureCourseVariant[] = [
   {
+    id: "course-p-stats",
+    subjectId: "subj-prob-stats",
+    label: "Probability & Statistics (incl. PNC)",
+    isCrashCourse: false,
+    totalLectures: 19,
+    sourceRuntimeHours: 43, // Full 19L est; L9-L19 exact remaining is 26h 25m (1585m)
+    effectiveMultiplier: 1.5,
+    playbackSpeed: 1.5,
+    isRuntimeEstimated: false,
+    deadlineLocalDate: "2027-01-05",
+    recordedHoursNote: "19 lectures total · L1–L8 done · 11 left (L9–L19) = 26h 25m",
+    selected: true,
+  },
+  {
+    id: "course-dbms-75h",
+    subjectId: "subj-dbms",
+    label: "DBMS Full Course (21L · 75h)",
+    isCrashCourse: false,
+    totalLectures: 21,
+    sourceRuntimeHours: 75,
+    effectiveMultiplier: 1.5,
+    playbackSpeed: 1.5,
+    isRuntimeEstimated: true,
+    deadlineLocalDate: "2027-01-18",
+    recordedHoursNote: "~71h left if L1 was 4h (edit L1 actual runtime for exact balance)",
+    selected: true,
+  },
+  {
+    id: "course-dbms-crash",
+    subjectId: "subj-dbms",
+    label: "DBMS Crash Course (35h Alt)",
+    isCrashCourse: true,
+    totalLectures: null,
+    sourceRuntimeHours: 35,
+    effectiveMultiplier: 1.5,
+    playbackSpeed: 1.5,
+    isRuntimeEstimated: true,
+    recordedHoursNote: "Shorter alternative kept for reference",
+    selected: false,
+  },
+  {
+    id: "course-dbms-full",
+    subjectId: "subj-dbms",
+    label: "DBMS Legacy Full Playlist (26L · 92h)",
+    isCrashCourse: false,
+    totalLectures: 26,
+    sourceRuntimeHours: 92,
+    effectiveMultiplier: 1.5,
+    playbackSpeed: 1.5,
+    isRuntimeEstimated: false,
+    recordedHoursNote: "Legacy 92h alternative (inactive)",
+    selected: false,
+  },
+  {
+    id: "course-dwm",
+    subjectId: "subj-dwm",
+    label: "Data Warehousing (Full Course)",
+    isCrashCourse: false,
+    totalLectures: 8,
+    sourceRuntimeHours: 10,
+    effectiveMultiplier: 1.5,
+    playbackSpeed: 1.5,
+    isRuntimeEstimated: false,
+    deadlineLocalDate: "2027-01-10",
+    recordedHoursNote: "Full course · 10h recorded",
+    selected: true,
+  },
+  {
     id: "course-la",
     subjectId: "subj-linear-algebra",
-    label: "Linear Algebra Playlist",
+    label: "Linear Algebra (16L · 35h)",
     isCrashCourse: false,
     totalLectures: 16,
     sourceRuntimeHours: 35,
-    effectiveMultiplier: 2.0,
-    selected: true,
-  },
-  {
-    id: "course-p-stats",
-    subjectId: "subj-prob-stats",
-    label: "Probability & Statistics Playlist",
-    isCrashCourse: false,
-    totalLectures: 17,
-    sourceRuntimeHours: 43,
-    effectiveMultiplier: 2.0,
-    selected: true,
-  },
-  {
-    id: "course-calc",
-    subjectId: "subj-calculus",
-    label: "Calculus Playlist",
-    isCrashCourse: false,
-    totalLectures: 16,
-    sourceRuntimeHours: 32,
-    effectiveMultiplier: 2.0,
-    selected: true,
-  },
-  {
-    id: "course-py-dsa",
-    subjectId: "subj-python-dsa",
-    label: "Python + DSA Playlist",
-    isCrashCourse: false,
-    totalLectures: 19,
-    sourceRuntimeHours: 32,
     effectiveMultiplier: 1.5,
+    playbackSpeed: 1.5,
+    isRuntimeEstimated: false,
+    deadlineLocalDate: "2027-01-22",
+    recordedHoursNote: "Handwritten plan: 16 lectures · 35h",
     selected: true,
   },
   {
     id: "course-algo",
     subjectId: "subj-algorithms",
-    label: "Algorithms Playlist",
+    label: "Algorithms (17L · 35h)",
     isCrashCourse: false,
     totalLectures: 17,
-    sourceRuntimeHours: 36,
-    effectiveMultiplier: 1.5,
-    selected: true,
-  },
-  {
-    id: "course-dwm",
-    subjectId: "subj-dwm",
-    label: "Data Warehousing & Mining Playlist",
-    isCrashCourse: false,
-    totalLectures: 8,
-    sourceRuntimeHours: 11,
-    effectiveMultiplier: 1.5,
-    selected: true,
-  },
-  // Preferred DBMS Crash Course (35h provisional)
-  {
-    id: "course-dbms-crash",
-    subjectId: "subj-dbms",
-    label: "DBMS Crash Course (Preferred)",
-    isCrashCourse: true,
-    totalLectures: null, // Unknown count as per spec
     sourceRuntimeHours: 35,
     effectiveMultiplier: 1.5,
+    playbackSpeed: 1.5,
+    isRuntimeEstimated: false,
+    deadlineLocalDate: "2027-01-26",
+    recordedHoursNote: "Handwritten plan: 17 lectures · 35h",
     selected: true,
-    notes: "Provisional 35h estimate. Selected by default per user preference.",
   },
-  // Alternative Full DBMS Course (92h) - NOT selected by default
   {
-    id: "course-dbms-full",
-    subjectId: "subj-dbms",
-    label: "DBMS Full Playlist (Alternative)",
+    id: "course-py-dsa",
+    subjectId: "subj-python-dsa",
+    label: "Python + DSA (19L · Up to 35h)",
     isCrashCourse: false,
-    totalLectures: 26,
-    sourceRuntimeHours: 92,
+    totalLectures: 19,
+    sourceRuntimeHours: 35,
     effectiveMultiplier: 1.5,
-    selected: false,
-    notes: "Alternative full 92h course (138 effective hours). Not active when crash course is active.",
+    playbackSpeed: 1.5,
+    isRuntimeEstimated: false,
+    deadlineLocalDate: "2027-01-29",
+    recordedHoursNote: "Up to 35h, before skipping familiar Python and repeat topics",
+    selected: true,
   },
-  // General Aptitude Marathons
+  {
+    id: "course-calc-crash",
+    subjectId: "subj-calculus",
+    label: "Calculus YT Crash Course (≤8h)",
+    isCrashCourse: true,
+    totalLectures: 4,
+    sourceRuntimeHours: 8,
+    effectiveMultiplier: 1.5,
+    playbackSpeed: 1.5,
+    isRuntimeEstimated: true,
+    deadlineLocalDate: "2027-01-31",
+    recordedHoursNote: "Low avg weightage (<5 marks) — compact YT crash course under 8h",
+    selected: true,
+  },
+  {
+    id: "course-calc",
+    subjectId: "subj-calculus",
+    label: "Calculus Full Playlist (16L · 35h Alt)",
+    isCrashCourse: false,
+    totalLectures: 16,
+    sourceRuntimeHours: 35,
+    effectiveMultiplier: 1.5,
+    playbackSpeed: 1.5,
+    isRuntimeEstimated: false,
+    recordedHoursNote: "Handwritten plan full course (inactive due to <5 marks avg weightage)",
+    selected: false,
+  },
   {
     id: "course-aptitude",
     subjectId: "subj-aptitude",
     label: "General Aptitude Marathons",
     isCrashCourse: true,
-    totalLectures: null,
+    totalLectures: 5,
     sourceRuntimeHours: 15,
     effectiveMultiplier: 1.5,
+    playbackSpeed: 1.5,
+    isRuntimeEstimated: true,
+    deadlineLocalDate: "2027-02-02",
+    recordedHoursNote: "Marathons unlocked since 1 Dec 2026",
     selected: true,
-    notes: "Scheduled strictly starting December 2026.",
   },
 ];
+
+/**
+ * Generates exact, editable lecture items for all V2 courses.
+ * Exact screenshot guarantees:
+ *  - P&S (course-p-stats): 19 lectures, L1–L8 done, L9–L19 sum to EXACTLY 1,585 minutes (26h 25m)
+ *  - DBMS (course-dbms-75h): 21 lectures, L1 done (4h 00m editable est), L2–L21 sum to 4,260 min (71h 00m)
+ *  - DWM (course-dwm): 8 lectures totaling 600 min (10h 00m)
+ *  - LA (course-la): 16 lectures totaling 2,100 min (35h)
+ *  - Algo (course-algo): 17 lectures totaling 2,100 min (35h)
+ *  - Python+DSA (course-py-dsa): 19 lectures totaling 2,100 min (35h)
+ *  - Calculus crash (course-calc-crash): 4 lectures totaling 480 min (8h)
+ *  - Aptitude (course-aptitude): 5 marathons totaling 900 min (15h)
+ */
+export function createSeedLecturesV2(): LectureItem[] {
+  const lectures: LectureItem[] = [];
+
+  const pushEven = (
+    courseVariantId: string,
+    subjectId: string,
+    totalCount: number,
+    totalMinutes: number,
+    titlePrefix: string,
+    options?: {
+      doneThrough?: number;
+      isEstimated?: boolean;
+      multiplier?: number;
+      deadlineLocalDate?: string;
+    }
+  ) => {
+    const doneThrough = options?.doneThrough ?? 0;
+    const base = Math.floor(totalMinutes / totalCount);
+    let remainder = totalMinutes - base * totalCount;
+    for (let i = 1; i <= totalCount; i++) {
+      const mins = base + (remainder > 0 ? 1 : 0);
+      if (remainder > 0) remainder--;
+      lectures.push({
+        id: `lec-${courseVariantId}-${i}`,
+        courseVariantId,
+        subjectId,
+        ordinal: i,
+        title: `${titlePrefix} L${i}`,
+        runtimeMinutes: mins,
+        runtimeSeconds: mins * 60,
+        watchedSeconds: i <= doneThrough ? mins * 60 : 0,
+        effectiveMultiplier: options?.multiplier ?? 1.5,
+        skipStatus: "not_skipped",
+        isCompleted: i <= doneThrough,
+        isEstimated: options?.isEstimated ?? false,
+        deadlineLocalDate: options?.deadlineLocalDate,
+      });
+    }
+  };
+
+  // 1. Probability & Statistics (incl. PNC): 19 lectures total
+  // L1–L8 DONE (approx 16h 35m completed, editable), L9–L19 = EXACTLY 1,585 min (26h 25m)
+  // L11 is seeded with 122m (2:02) so user's example works out-of-the-box; remaining 10 split the rest (1463m)
+  const pStatsDoneDurations = [125, 125, 125, 125, 125, 125, 125, 120]; // 995m (~16h 35m)
+  pStatsDoneDurations.forEach((mins, idx) => {
+    const i = idx + 1;
+    lectures.push({
+      id: `lec-course-p-stats-${i}`,
+      courseVariantId: "course-p-stats",
+      subjectId: "subj-prob-stats",
+      ordinal: i,
+      title: `P&S / PNC L${i}`,
+      runtimeMinutes: mins,
+      runtimeSeconds: mins * 60,
+      watchedSeconds: mins * 60,
+      effectiveMultiplier: 1.5,
+      skipStatus: "not_skipped",
+      isCompleted: true,
+      isEstimated: true,
+      deadlineLocalDate: "2027-01-05",
+    });
+  });
+
+  // L9–L19 exact total = 1585 minutes = 26h 25m
+  const pStatsRemainingDurations = [146, 146, 122, 146, 146, 146, 146, 146, 147, 147, 147]; // sum = 1585m (26h 25m), L11 = 122m (2:02)
+  pStatsRemainingDurations.forEach((mins, idx) => {
+    const i = idx + 9;
+    lectures.push({
+      id: `lec-course-p-stats-${i}`,
+      courseVariantId: "course-p-stats",
+      subjectId: "subj-prob-stats",
+      ordinal: i,
+      title: `P&S / PNC L${i}`,
+      runtimeMinutes: mins,
+      runtimeSeconds: mins * 60,
+      watchedSeconds: 0,
+      effectiveMultiplier: 1.5,
+      skipStatus: "not_skipped",
+      isCompleted: false,
+      isEstimated: i !== 11,
+      deadlineLocalDate: "2027-01-05",
+    });
+  });
+
+  // 2. DBMS: 21 lectures / 75h (4500m), L1 done (240m = 4h est), L2–L21 = 4260m (71h, 213m = 3h33m each)
+  lectures.push({
+    id: "lec-course-dbms-75h-1",
+    courseVariantId: "course-dbms-75h",
+    subjectId: "subj-dbms",
+    ordinal: 1,
+    title: "DBMS L1",
+    runtimeMinutes: 240,
+    runtimeSeconds: 240 * 60,
+    watchedSeconds: 240 * 60,
+    effectiveMultiplier: 1.5,
+    skipStatus: "not_skipped",
+    isCompleted: true,
+    isEstimated: true,
+    deadlineLocalDate: "2027-01-18",
+    notes: "Default 4h estimate — edit to L1's actual runtime for exact remaining balance.",
+  });
+  for (let i = 2; i <= 21; i++) {
+    lectures.push({
+      id: `lec-course-dbms-75h-${i}`,
+      courseVariantId: "course-dbms-75h",
+      subjectId: "subj-dbms",
+      ordinal: i,
+      title: `DBMS L${i}`,
+      runtimeMinutes: 213, // 3h 33m x 20 = 4260m = 71h 00m
+      runtimeSeconds: 213 * 60,
+      watchedSeconds: 0,
+      effectiveMultiplier: 1.5,
+      skipStatus: "not_skipped",
+      isCompleted: false,
+      isEstimated: true,
+      deadlineLocalDate: "2027-01-18",
+    });
+  }
+
+  // 3. Data Warehousing: 10h full course (8 editable lectures x 75m = 600m)
+  pushEven("course-dwm", "subj-dwm", 8, 600, "DWM", {
+    isEstimated: true,
+    deadlineLocalDate: "2027-01-10",
+  });
+
+  // 4. Linear Algebra: 16 lectures · 35h (2100m)
+  pushEven("course-la", "subj-linear-algebra", 16, 2100, "Linear Algebra", {
+    isEstimated: true,
+    deadlineLocalDate: "2027-01-22",
+  });
+
+  // 5. Algorithms: 17 lectures · 35h (2100m)
+  pushEven("course-algo", "subj-algorithms", 17, 2100, "Algorithms", {
+    isEstimated: true,
+    deadlineLocalDate: "2027-01-26",
+  });
+
+  // 6. Python + DSA: 19 lectures · up to 35h (2100m)
+  pushEven("course-py-dsa", "subj-python-dsa", 19, 2100, "Python + DSA", {
+    isEstimated: true,
+    deadlineLocalDate: "2027-01-29",
+  });
+
+  // 7. Calculus YT Crash Course: <=8h (4 sessions x 120m = 480m)
+  pushEven("course-calc-crash", "subj-calculus", 4, 480, "Calculus Crash", {
+    isEstimated: true,
+    deadlineLocalDate: "2027-01-31",
+  });
+
+  // 8. General Aptitude Marathons: 5 sessions x 180m = 900m (15h)
+  pushEven("course-aptitude", "subj-aptitude", 5, 900, "GA Marathon", {
+    isEstimated: true,
+    deadlineLocalDate: "2027-02-02",
+  });
+
+  return lectures;
+}
+
+/**
+ * Rebalances remaining un-edited estimated lectures when total course hours or a known lecture (like DBMS L1) changes.
+ * Never overwrites manually confirmed (isEstimated: false) or completed/skipped lectures.
+ */
+export function rebalanceCourseLectures(
+  allLectures: LectureItem[],
+  courseVariantId: string,
+  totalCourseMinutes: number
+): LectureItem[] {
+  const courseLectures = allLectures.filter((l) => l.courseVariantId === courseVariantId);
+  if (courseLectures.length === 0) return allLectures;
+
+  let fixedMinutes = 0;
+  const adjustable: LectureItem[] = [];
+
+  for (const lec of courseLectures) {
+    const mins =
+      lec.runtimeSeconds != null
+        ? Math.round(lec.runtimeSeconds / 60)
+        : lec.runtimeMinutes ?? 0;
+
+    if (lec.isCompleted || lec.skipStatus !== "not_skipped" || !lec.isEstimated) {
+      fixedMinutes += mins;
+    } else {
+      adjustable.push(lec);
+    }
+  }
+
+  if (adjustable.length === 0) return allLectures;
+
+  const remainingToDistribute = Math.max(0, totalCourseMinutes - fixedMinutes);
+  const base = Math.floor(remainingToDistribute / adjustable.length);
+  let rem = remainingToDistribute - base * adjustable.length;
+
+  const updatedById = new Map<string, LectureItem>();
+  for (const lec of adjustable.sort((a, b) => a.ordinal - b.ordinal)) {
+    const newMins = base + (rem > 0 ? 1 : 0);
+    if (rem > 0) rem--;
+    updatedById.set(lec.id, {
+      ...lec,
+      runtimeMinutes: newMins,
+      runtimeSeconds: newMins * 60,
+      watchedSeconds: Math.min(lec.watchedSeconds ?? 0, newMins * 60),
+    });
+  }
+
+  return allLectures.map((l) => updatedById.get(l.id) ?? l);
+}
+
+/**
+ * Calculates exact progress for a single course variant using its lectures (when present).
+ */
+export function computeCourseProgress(
+  course: LectureCourseVariant,
+  lectures: LectureItem[]
+): {
+  totalLectures: number;
+  doneLectures: number;
+  skippedLectures: number;
+  remainingLectures: number;
+  remainingVideoSeconds: number;
+  remainingVideoMinutes: number;
+  watchMinutesAtSpeed: number;
+  effectiveStudyMinutes: number;
+  playbackSpeed: number;
+  hasEstimated: boolean;
+  remainingRangeLabel: string;
+} {
+  const courseLectures = lectures
+    .filter((l) => l.courseVariantId === course.id)
+    .sort((a, b) => a.ordinal - b.ordinal);
+  const speed = course.playbackSpeed && course.playbackSpeed > 0 ? course.playbackSpeed : 1.5;
+
+  if (courseLectures.length === 0) {
+    const totalSec = Math.round(course.sourceRuntimeHours * 3600);
+    const remMin = Math.round(totalSec / 60);
+    return {
+      totalLectures: course.totalLectures ?? 0,
+      doneLectures: 0,
+      skippedLectures: 0,
+      remainingLectures: course.totalLectures ?? 0,
+      remainingVideoSeconds: totalSec,
+      remainingVideoMinutes: remMin,
+      watchMinutesAtSpeed: Math.round(remMin / speed),
+      effectiveStudyMinutes: Math.round(remMin * course.effectiveMultiplier),
+      playbackSpeed: speed,
+      hasEstimated: Boolean(course.isRuntimeEstimated),
+      remainingRangeLabel: course.totalLectures ? `Full course (${course.totalLectures}L)` : "Full course",
+    };
+  }
+
+  let done = 0;
+  let skipped = 0;
+  let remSeconds = 0;
+  let hasEstimated = Boolean(course.isRuntimeEstimated);
+  const leftOrdinals: number[] = [];
+
+  for (const lec of courseLectures) {
+    if (lec.isCompleted) {
+      done++;
+      continue;
+    }
+    if (lec.skipStatus !== "not_skipped") {
+      skipped++;
+      continue;
+    }
+    const totalSec =
+      lec.runtimeSeconds != null
+        ? lec.runtimeSeconds
+        : (lec.runtimeMinutes ?? 0) * 60;
+    const watched = Math.min(totalSec, Math.max(0, lec.watchedSeconds ?? 0));
+    remSeconds += Math.max(0, totalSec - watched);
+    leftOrdinals.push(lec.ordinal);
+    if (lec.isEstimated) hasEstimated = true;
+  }
+
+  const remMin = Math.round(remSeconds / 60);
+  let rangeLabel = "Done";
+  if (leftOrdinals.length > 0) {
+    const first = leftOrdinals[0];
+    const last = leftOrdinals[leftOrdinals.length - 1];
+    const isContiguous = last - first + 1 === leftOrdinals.length;
+    if (done === 0 && skipped === 0) {
+      rangeLabel = `Full course (${leftOrdinals.length}L)`;
+    } else if (isContiguous && leftOrdinals.length > 1) {
+      rangeLabel = `${leftOrdinals.length} (L${first}–L${last})`;
+    } else if (leftOrdinals.length === 1) {
+      rangeLabel = `1 (L${first})`;
+    } else {
+      rangeLabel = `${leftOrdinals.length} left`;
+    }
+  }
+
+  return {
+    totalLectures: courseLectures.length,
+    doneLectures: done,
+    skippedLectures: skipped,
+    remainingLectures: leftOrdinals.length,
+    remainingVideoSeconds: remSeconds,
+    remainingVideoMinutes: remMin,
+    watchMinutesAtSpeed: Math.round(remMin / speed),
+    effectiveStudyMinutes: Math.round(remMin * course.effectiveMultiplier),
+    playbackSpeed: speed,
+    hasEstimated,
+    remainingRangeLabel: rangeLabel,
+  };
+}
+
+/**
+ * Formats duration in minutes to concise human string like "26h 25m" or "42m".
+ */
+export function formatMinutesHM(totalMinutes: number): string {
+  const safe = Math.max(0, Math.round(totalMinutes));
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${m.toString().padStart(2, "0")}m`;
+}
+
+/**
+ * Formats video timestamp seconds to "H:MM" (or "H:MM:SS" when seconds non-zero).
+ */
+export function formatTimestamp(totalSeconds: number, alwaysShowSeconds: boolean = false): string {
+  const safe = Math.max(0, Math.round(totalSeconds));
+  const h = Math.floor(safe / 3600);
+  const m = Math.floor((safe % 3600) / 60);
+  const s = safe % 60;
+  if (alwaysShowSeconds || s > 0) {
+    return `${h}:${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
+  }
+  return `${h}:${m.toString().padStart(2, "0")}`;
+}
+
+/**
+ * Parses flexible user timestamp input:
+ *  - "1:20" -> 80 min (4800s)
+ *  - "1:20:30" -> 4830s
+ *  - "80" or "80m" -> 80 min (4800s)
+ *  - "2h 2m" or "2h2m" -> 122 min (7320s)
+ *  - "1.5h" -> 90 min (5400s)
+ */
+export function parseTimestampToSeconds(input: string): number | null {
+  const trimmed = input.trim().toLowerCase();
+  if (!trimmed) return null;
+
+  // H:MM:SS or H:MM
+  if (/^\d{1,2}:\d{1,2}(:\d{1,2})?$/.test(trimmed)) {
+    const parts = trimmed.split(":").map(Number);
+    if (parts.some((n) => Number.isNaN(n) || n < 0)) return null;
+    if (parts.length === 2) {
+      const [h, m] = parts;
+      if (m >= 60) return null;
+      return h * 3600 + m * 60;
+    }
+    const [h, m, s] = parts;
+    if (m >= 60 || s >= 60) return null;
+    return h * 3600 + m * 60 + s;
+  }
+
+  // "2h 2m" or "2h" or "42m"
+  const hmMatch = trimmed.match(/^(?:(\d+(?:\.\d+)?)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+)\s*s)?$/);
+  if (hmMatch && (hmMatch[1] || hmMatch[2] || hmMatch[3])) {
+    const h = hmMatch[1] ? parseFloat(hmMatch[1]) : 0;
+    const m = hmMatch[2] ? parseInt(hmMatch[2], 10) : 0;
+    const s = hmMatch[3] ? parseInt(hmMatch[3], 10) : 0;
+    return Math.round(h * 3600 + m * 60 + s);
+  }
+
+  // Plain integer/decimal minutes
+  if (/^\d+(\.\d+)?$/.test(trimmed)) {
+    return Math.round(parseFloat(trimmed) * 60);
+  }
+
+  return null;
+}
 
 /**
  * Calculates effective elapsed study minutes for a given source runtime and multiplier.
@@ -263,11 +726,12 @@ export function calculateEffectiveMinutes(runtimeMinutes: number, multiplier: nu
 
 /**
  * Computes the total source runtime hours and effective elapsed hours across selected courses.
- * Validates that exactly one course variant is active per subject (guard against duplicate DBMS scheduling).
+ * Validates that exactly one course variant is active per subject (guard against duplicate DBMS/Calculus scheduling).
  */
 export function calculateSelectedWorkload(courses: LectureCourseVariant[]): {
   totalSourceHours: number;
   totalEffectiveHours: number;
+  totalWatchHoursAtSpeed: number;
   activeCourseCount: number;
   warnings: string[];
 } {
@@ -277,6 +741,7 @@ export function calculateSelectedWorkload(courses: LectureCourseVariant[]): {
 
   let totalSourceHours = 0;
   let totalEffectiveHours = 0;
+  let totalWatchHoursAtSpeed = 0;
 
   for (const course of selected) {
     if (subjectIds.has(course.subjectId)) {
@@ -286,13 +751,16 @@ export function calculateSelectedWorkload(courses: LectureCourseVariant[]): {
     }
     subjectIds.add(course.subjectId);
 
+    const speed = course.playbackSpeed && course.playbackSpeed > 0 ? course.playbackSpeed : 1.5;
     totalSourceHours += course.sourceRuntimeHours;
     totalEffectiveHours += course.sourceRuntimeHours * course.effectiveMultiplier;
+    totalWatchHoursAtSpeed += course.sourceRuntimeHours / speed;
   }
 
   return {
     totalSourceHours: Number(totalSourceHours.toFixed(1)),
     totalEffectiveHours: Number(totalEffectiveHours.toFixed(1)),
+    totalWatchHoursAtSpeed: Number(totalWatchHoursAtSpeed.toFixed(1)),
     activeCourseCount: selected.length,
     warnings,
   };

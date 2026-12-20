@@ -30,6 +30,7 @@ import {
 } from "@/lib/api";
 import { addDaysIST, formatDisplayDateIST, getDayOfWeekIST } from "@/domain/dates";
 import { PlanPreview, StudyTask, TaskStatus, TaskType } from "@/domain/types";
+import { ReplanDiffModal } from "@/components/ui/ReplanDiffModal";
 
 interface PlanViewProps {
   appState: AppStateData;
@@ -240,7 +241,7 @@ export function PlanView({ appState, onRefresh }: PlanViewProps) {
               onClick={() => setViewMode("day")}
               className={`px-3 py-1 rounded transition-colors ${
                 viewMode === "day"
-                  ? "bg-solid-black text-solid-white dark:bg-solid-black dark:text-background font-medium"
+                  ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-950 font-medium"
                   : "text-muted-light dark:text-muted-dark hover:text-foreground"
               }`}
             >
@@ -250,7 +251,7 @@ export function PlanView({ appState, onRefresh }: PlanViewProps) {
               onClick={() => setViewMode("week")}
               className={`px-3 py-1 rounded transition-colors ${
                 viewMode === "week"
-                  ? "bg-solid-black text-solid-white dark:bg-solid-black dark:text-background font-medium"
+                  ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-950 font-medium"
                   : "text-muted-light dark:text-muted-dark hover:text-foreground"
               }`}
             >
@@ -661,124 +662,13 @@ export function PlanView({ appState, onRefresh }: PlanViewProps) {
         </div>
       )}
 
-      {/* INTERACTIVE REPLANNING MODAL (Section 3 & 4.3) */}
-      {replanning && planPreviewData && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-2.5 sm:p-4 backdrop-blur-sm">
-          <div className="max-w-2xl w-full bg-background border border-hairline rounded-lg shadow-xl p-4 sm:p-5 space-y-4 max-h-[92vh] overflow-y-auto text-xs">
-            <div className="flex items-center justify-between border-b border-hairline pb-3">
-              <div>
-                <h2 className="text-sm font-bold uppercase tracking-wider">
-                  Replanning Preview (Plan Version {planPreviewData.planVersion})
-                </h2>
-                <p className="text-[11px] text-muted-light dark:text-muted-dark">
-                  Inspect proposed assignments, capacity diff, and residual backlog before persisting.
-                </p>
-              </div>
-              <button
-                onClick={() => setReplanning(false)}
-                className="text-muted-light dark:text-muted-dark hover:text-foreground font-semibold"
-              >
-                Close
-              </button>
-            </div>
-
-            {/* Feasibility Summary */}
-            <div className="p-3 border border-hairline rounded bg-surface-light dark:bg-surface-dark space-y-1 shadow-2xs">
-              <div className="flex items-center justify-between font-semibold">
-                <span className="flex items-center gap-1.5">
-                  {planPreviewData.feasibility.status === "infeasible" ? (
-                    <AlertTriangle className="w-3.5 h-3.5 text-rose-500" />
-                  ) : (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-                  )}
-                  <span>Feasibility Status:</span>
-                </span>
-                <span className={`uppercase tracking-wider font-bold ${
-                  planPreviewData.feasibility.status === "infeasible"
-                    ? "text-rose-600 dark:text-rose-400"
-                    : "text-emerald-600 dark:text-emerald-400"
-                }`}>
-                  {planPreviewData.feasibility.status}
-                </span>
-              </div>
-              <div className="text-[11px] text-muted-light dark:text-muted-dark space-y-0.5">
-                <div>
-                  Net Capacity: <span className="font-mono">{Number((planPreviewData.feasibility.totalRemainingCapacityMinutes / 60).toFixed(1))}h</span> &bull; Work Demand: <span className="font-mono">{Number((planPreviewData.feasibility.totalRemainingWorkMinutes / 60).toFixed(1))}h</span>
-                </div>
-                <div>
-                  Surplus / Deficit: <span className="font-mono font-semibold">{Number((planPreviewData.feasibility.surplusOrDeficitMinutes / 60).toFixed(1))}h</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Conflicts & Residual Backlog Alerts */}
-            {planPreviewData.unscheduledTasks.length > 0 && (
-              <div className="p-3 bg-rose-50/50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/60 rounded space-y-2">
-                <div className="flex items-center gap-2 font-semibold text-rose-700 dark:text-rose-300">
-                  <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0" />
-                  <span>Residual Backlog ({planPreviewData.unscheduledTasks.length} unplaced tasks)</span>
-                </div>
-                <p className="text-[11px] text-muted-light dark:text-muted-dark">
-                  The scheduler never drops tasks or overfills days. The following tasks exceeded available capacity:
-                </p>
-                <div className="space-y-1 pl-4 max-h-36 overflow-y-auto">
-                  {planPreviewData.unscheduledTasks.map((item, idx) => (
-                    <div key={idx} className="text-[11px] text-muted-light dark:text-muted-dark">
-                      &bull; <strong className="text-foreground">{item.task.title}</strong>: {item.reason}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Proposed Assignments Preview List */}
-            <div className="space-y-2">
-              <div className="font-semibold text-[11px] uppercase tracking-wider">
-                Proposed Chunk Assignments ({planPreviewData.assignments.length} slots)
-              </div>
-              <div className="border border-hairline rounded divide-y divide-hairline max-h-48 overflow-y-auto">
-                {planPreviewData.assignments.slice(0, 20).map((a) => (
-                  <div key={a.id} className="p-2 flex items-center justify-between">
-                    <div>
-                      <span className="font-medium">{formatDisplayDateIST(a.localDate)}</span>: {a.why}
-                    </div>
-                    <div className="font-mono tabular-nums font-semibold shrink-0 ml-2">
-                      {a.plannedMinutes} min
-                    </div>
-                  </div>
-                ))}
-                {planPreviewData.assignments.length > 20 && (
-                  <div className="p-2 text-center text-muted-light dark:text-muted-dark text-[11px]">
-                    ...and {planPreviewData.assignments.length - 20} more chunk assignments.
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Modal Actions */}
-            <div className="flex items-center justify-between border-t border-hairline pt-3">
-              <div className="text-[11px] text-muted-light dark:text-muted-dark">
-                Deterministic & Reversible. Snapshot will be archived.
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setReplanning(false)}
-                  className="px-3 py-1.5 border border-hairline rounded hover:bg-neutral-100 dark:hover:bg-neutral-900"
-                >
-                  Discard Preview
-                </button>
-                <button
-                  onClick={handleCommitPlan}
-                  disabled={replanLoading}
-                  className="px-4 py-1.5 bg-neutral-900 text-white dark:bg-white dark:text-black rounded font-medium hover:opacity-90"
-                >
-                  Confirm & Persist Plan
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* NON-DESTRUCTIVE REPLAN DIFF PREVIEW MODAL */}
+      <ReplanDiffModal
+        preview={replanning ? planPreviewData : null}
+        loading={replanLoading}
+        onCancel={() => setReplanning(false)}
+        onCommit={handleCommitPlan}
+      />
 
       {/* Plan Version History / Undo */}
       {planVersions.length > 0 && (

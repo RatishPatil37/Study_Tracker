@@ -16,16 +16,19 @@ import {
   Play,
   Pause,
   Square,
-  AlertTriangle,
+  Sun,
+  Moon,
 } from "lucide-react";
 import { AppStateData, controlSession } from "@/lib/api";
 import { diffDaysIST, formatDisplayDateIST } from "@/domain/dates";
+import { StudyTask } from "@/domain/types";
 
 interface ShellProps {
   currentTab: string;
   onTabChange: (tab: string) => void;
   appState: AppStateData | null;
   onRefresh: () => void;
+  onStopLectureTask?: (task: StudyTask, elapsedSeconds: number) => void;
   children: React.ReactNode;
 }
 
@@ -34,12 +37,29 @@ export function Shell({
   onTabChange,
   appState,
   onRefresh,
+  onStopLectureTask,
   children,
 }: ShellProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sessionTimer, setSessionTimer] = useState<number>(0);
   const [isSessionRunning, setIsSessionRunning] = useState(false);
   const [sessionLoading, setSessionLoading] = useState(false);
+  const [isDark, setIsDark] = useState(true);
+
+  useEffect(() => {
+    setIsDark(document.documentElement.classList.contains("dark"));
+  }, []);
+
+  const toggleTheme = () => {
+    const html = document.documentElement;
+    if (html.classList.contains("dark")) {
+      html.classList.remove("dark");
+      setIsDark(false);
+    } else {
+      html.classList.add("dark");
+      setIsDark(true);
+    }
+  };
 
   // Sync active session timer
   useEffect(() => {
@@ -102,11 +122,21 @@ export function Shell({
     }
   };
 
+  const activeTask = appState?.activeSession?.taskId
+    ? appState.tasks.find((t) => t.id === appState.activeSession.taskId)
+    : undefined;
+
+  const reviewsDueCount = appState?.readiness?.reviewsDueToday ?? 0;
+
   const handleEndSession = async () => {
     try {
       setSessionLoading(true);
       await controlSession("end", { actualSeconds: sessionTimer });
       onRefresh();
+      // If stopping a lecture/video task, prompt to save exact video timestamp!
+      if (activeTask && activeTask.type === "video" && onStopLectureTask) {
+        onStopLectureTask(activeTask, sessionTimer);
+      }
     } finally {
       setSessionLoading(false);
     }
@@ -164,24 +194,39 @@ export function Shell({
                 onClick={() => onTabChange(item.id)}
                 className={`w-full flex items-center gap-3 px-3 py-2 rounded text-xs font-medium transition-colors ${
                   active
-                    ? "bg-solid-black text-solid-white dark:bg-solid-black dark:text-background shadow-xs"
+                    ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-950 shadow-xs"
                     : "text-muted-light dark:text-muted-dark hover:bg-neutral-100 dark:hover:bg-neutral-900 hover:text-foreground"
                 }`}
               >
                 <Icon className={`w-4 h-4 shrink-0 ${active ? "text-inherit" : item.color}`} />
-                <span>{item.label}</span>
+                <span className="flex-1 text-left">{item.label}</span>
+                {item.id === "review" && reviewsDueCount > 0 && (
+                  <span className="px-1.5 py-px text-[10px] font-mono rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-300 tabular-nums">
+                    {reviewsDueCount}
+                  </span>
+                )}
               </button>
             );
           })}
         </nav>
 
-        {/* Footer info */}
-        <div className="pt-4 border-t border-hairline text-[11px] text-muted-light dark:text-muted-dark space-y-1">
-          <div className="flex items-center gap-1.5">
-            <Clock className="w-3 h-3 text-teal-500" />
-            <span>Asia/Kolkata</span>
+        {/* Footer info + Theme Toggle */}
+        <div className="pt-4 border-t border-hairline text-[11px] text-muted-light dark:text-muted-dark space-y-2">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5">
+              <Clock className="w-3 h-3 text-teal-500" />
+              <span>IST</span>
+            </div>
+            <button
+              onClick={toggleTheme}
+              className="flex items-center gap-1 px-2 py-1 rounded border border-hairline hover:bg-neutral-100 dark:hover:bg-neutral-900 text-[10px]"
+              aria-label="Toggle theme"
+            >
+              {isDark ? <Sun className="w-3 h-3 text-amber-400" /> : <Moon className="w-3 h-3 text-indigo-500" />}
+              <span>{isDark ? "Light" : "Dark"}</span>
+            </button>
           </div>
-          <div>Baseline: 21 / 100 (Historical)</div>
+          <div className="text-[10px]">Base: 21/100 (2026)</div>
         </div>
       </aside>
 
@@ -198,7 +243,7 @@ export function Shell({
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
             <div className="text-[11px] sm:text-xs font-medium truncate">
-              <span className="text-muted-light dark:text-muted-dark hidden xs:inline">Date: </span>
+              <span className="text-muted-light dark:text-muted-dark hidden sm:inline">Date: </span>
               <span className="tabular-nums font-semibold">{formatDisplayDateIST(todayStr)}</span>
             </div>
           </div>
@@ -291,7 +336,7 @@ export function Shell({
                         }}
                         className={`w-full flex items-center gap-3 px-3 py-2.5 rounded text-xs font-medium transition-colors ${
                           active
-                            ? "bg-solid-black text-solid-white dark:bg-solid-black dark:text-background shadow-xs"
+                            ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-950 shadow-xs"
                             : "text-muted-light dark:text-muted-dark hover:bg-neutral-100 dark:hover:bg-neutral-900"
                         }`}
                       >
@@ -315,9 +360,29 @@ export function Shell({
         )}
 
         {/* Primary View Container */}
-        <main className="flex-1 max-w-[1180px] w-full mx-auto p-3.5 sm:p-4 md:p-6 pb-24 md:pb-12">
+        <main className="flex-1 min-w-0 max-w-[1180px] w-full mx-auto p-3.5 sm:p-4 md:p-6 pb-24 md:pb-12">
           {children}
         </main>
+
+        {/* Compact Mobile Now-Playing Dock above bottom nav when timer is active */}
+        {appState?.activeSession && activeTask && (
+          <div className="md:hidden fixed bottom-[52px] left-2 right-2 z-30 flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-hairline bg-surface-light/95 dark:bg-surface-dark/95 backdrop-blur-md shadow-lg text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+              <span className="font-medium truncate">{activeTask.title}</span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0 font-mono tabular-nums">
+              <span className="text-[11px] font-semibold">{formatTimer(sessionTimer)}</span>
+              <button
+                onClick={handleEndSession}
+                disabled={sessionLoading}
+                className="px-2 py-0.5 rounded border border-rose-500/40 text-rose-500 text-[10px] font-sans font-medium"
+              >
+                Stop
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Fixed Mobile Bottom Navigation Bar (5 Primary Touch Targets) */}
         <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-surface-light/95 dark:bg-surface-dark/95 backdrop-blur-md border-t border-hairline px-2 py-1 flex items-center justify-around select-none">

@@ -391,7 +391,8 @@ export function checkTaskEligibilityOnDate(
   }
 
   // 3. Project freeze lock: No project development tasks after 28 Oct 2026
-  if (localDate > "2026-10-28") {
+  // Exception: Explicit reserved/blocked commitments (e.g. SmartSight 9:30-11:00 p.m.) are protected separately
+  if (localDate > "2026-10-28" && !task.isBlockedCommitment) {
     if (task.subjectId.includes("project") || task.title.toLowerCase().includes("project work")) {
       return {
         allowed: false,

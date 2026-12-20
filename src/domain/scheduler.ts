@@ -16,10 +16,14 @@ import { checkTaskEligibilityOnDate } from "./calendar";
 import { computeFeasibility } from "./forecasting";
 import {
   DayCapacity,
+  PlanDeadlineSlip,
+  PlanDiffMovedItem,
+  PlanDiffSummary,
   PlanPreview,
   ScheduleAssignment,
   StudyTask,
   TaskType,
+  TimeBucket,
 } from "./types";
 
 export interface ReplannerInputs {
@@ -300,6 +304,15 @@ export function generateSchedulePlan(inputs: ReplannerInputs): PlanPreview {
     examDate,
   });
 
+  // 10. Compute diff against existingAssignments (only changes, deadline slips, partial carry-overs)
+  const diff = computePlanDiff({
+    tasks,
+    previousAssignments: existingAssignments.filter((a) => a.localDate >= currentLocalDate),
+    nextAssignments: assignments,
+    unscheduledTasks,
+    currentLocalDate,
+  });
+
   return {
     planVersion: nextVersion,
     generatedAt: new Date().toISOString(),
@@ -308,5 +321,239 @@ export function generateSchedulePlan(inputs: ReplannerInputs): PlanPreview {
     dayCapacities: updatedCapacities,
     conflicts,
     feasibility,
+    diff,
+  };
+}
+
+/**
+ * Computes remaining study minutes for a task, strictly honoring saved partial video timestamps.
+ * E.g. PNC L11 stopped at 1:20 (80m) against 2:02 (122m) carries over ONLY 42 video minutes.
+ */
+export function getRemainingTaskMinutes(task: StudyTask): {
+  remainingVideoMinutes?: number;
+  remainingStudyMinutes: number;
+} {
+  if (
+    task.type === "video" &&
+    task.videoTotalSeconds != null &&
+    task.videoTotalSeconds > 0 &&
+    task.videoStoppedAtSeconds != null
+  ) {
+    const remVideoSec = Math.max(0, task.videoTotalSeconds - task.videoStoppedAtSeconds);
+    const remVideoMin = Math.round(remVideoSec / 60);
+    // Keep effective remaining scaled consistently against task.estimatedMinutes ratio
+    const totalVideoMin = Math.max(1, task.videoTotalSeconds / 60);
+    const effectiveRatio = Math.max(1, task.estimatedMinutes / totalVideoMin);
+    return {
+      remainingVideoMinutes: remVideoMin,
+      remainingStudyMinutes: Math.round(remVideoMin * effectiveRatio),
+    };
+  }
+  return {
+    remainingStudyMinutes: Math.max(0, task.estimatedMinutes - task.completedMinutes),
+  };
+}
+
+/**
+ * Suggests the best daily time bucket for a task type.
+ */
+export function inferTimeBucketForTask(task: StudyTask): TimeBucket {
+  if (task.isBlockedCommitment) return "smartsight_block";
+  if (task.timeBucket) return task.timeBucket;
+  if (task.type === "revision" || task.type === "notes") return "night_recall";
+  if (task.type === "mock" || task.type === "analysis") return "afternoon_2_6";
+  return "morning";
+}
+
+function computePlanDiff(params: {
+  tasks: StudyTask[];
+  previousAssignments: ScheduleAssignment[];
+  nextAssignments: ScheduleAssignment[];
+  unscheduledTasks: UnscheduledItem[];
+  currentLocalDate: string;
+}): PlanDiffSummary {
+  const { tasks, previousAssignments, nextAssignments, unscheduledTasks } = params;
+  const taskMap = new Map(tasks.map((t) => [t.id, t]));
+
+  // Aggregate previous and next first-date + total minutes per task
+  const summarize = (list: ScheduleAssignment[]) => {
+    const map = new Map<
+      string,
+      { firstDate: string; lastDate: string; totalMinutes: number; bucket?: TimeBucket }
+    >();
+    for (const a of list) {
+      const existing = map.get(a.taskId);
+      if (!existing) {
+        map.set(a.taskId, {
+          firstDate: a.localDate,
+          lastDate: a.localDate,
+          totalMinutes: a.plannedMinutes,
+          bucket: a.timeBucket,
+        });
+      } else {
+        if (a.localDate < existing.firstDate) existing.firstDate = a.localDate;
+        if (a.localDate > existing.lastDate) existing.lastDate = a.localDate;
+        existing.totalMinutes += a.plannedMinutes;
+      }
+    }
+    return map;
+  };
+
+  const prevByTask = summarize(previousAssignments);
+  const nextByTask = summarize(nextAssignments);
+
+  let unchangedCount = 0;
+  const moved: PlanDiffMovedItem[] = [];
+  const carriedOver: PlanDiffSummary["carriedOver"] = [];
+  const deadlineSlips: PlanDeadlineSlip[] = [];
+
+  for (const task of tasks) {
+    if (task.status === "done" || task.status === "canceled") continue;
+    const prev = prevByTask.get(task.id);
+    const next = nextByTask.get(task.id);
+    const rem = getRemainingTaskMinutes(task);
+
+    if (
+      task.videoStoppedAtSeconds != null &&
+      task.videoStoppedAtSeconds > 0 &&
+      rem.remainingVideoMinutes != null &&
+      rem.remainingVideoMinutes > 0
+    ) {
+      carriedOver.push({
+        taskId: task.id,
+        title: task.title,
+        remainingVideoMinutes: rem.remainingVideoMinutes,
+        remainingStudyMinutes: rem.remainingStudyMinutes,
+        reason: `Saved timestamp — carrying over only ${rem.remainingVideoMinutes}m video left`,
+      });
+    }
+
+    if (prev && next) {
+      const deltaDays = diffDaysIST(prev.firstDate, next.firstDate);
+      if (prev.firstDate === next.firstDate && prev.totalMinutes === next.totalMinutes) {
+        unchangedCount++;
+      } else {
+        moved.push({
+          taskId: task.id,
+          title: task.title,
+          subjectId: task.subjectId,
+          fromDate: prev.firstDate,
+          fromBucket: prev.bucket,
+          toDate: next.firstDate,
+          toBucket: next.bucket,
+          fromMinutes: prev.totalMinutes,
+          toMinutes: next.totalMinutes,
+          deltaDays,
+          reason:
+            deltaDays !== 0
+              ? `Shifted ${deltaDays > 0 ? `+${deltaDays}` : deltaDays}d`
+              : `Duration adjusted (${prev.totalMinutes}m → ${next.totalMinutes}m)`,
+        });
+      }
+    } else if (!prev && next) {
+      moved.push({
+        taskId: task.id,
+        title: task.title,
+        subjectId: task.subjectId,
+        fromDate: null,
+        toDate: next.firstDate,
+        toBucket: next.bucket,
+        fromMinutes: 0,
+        toMinutes: next.totalMinutes,
+        deltaDays: 0,
+        reason: "Newly scheduled",
+      });
+    }
+
+    // Check deadline slip
+    if (task.dueLocalDate) {
+      if (!next) {
+        deadlineSlips.push({
+          taskId: task.id,
+          title: task.title,
+          deadlineDate: task.dueLocalDate,
+          projectedCompletionDate: null,
+          slipDays: 999,
+          reason: "Unscheduled before exam date",
+        });
+      } else if (next.lastDate > task.dueLocalDate) {
+        const slipDays = diffDaysIST(task.dueLocalDate, next.lastDate);
+        deadlineSlips.push({
+          taskId: task.id,
+          title: task.title,
+          deadlineDate: task.dueLocalDate,
+          projectedCompletionDate: next.lastDate,
+          slipDays,
+          reason: `Finishes ${slipDays}d after deadline (${task.dueLocalDate})`,
+        });
+      }
+    }
+  }
+
+  const newlyUnscheduled = unscheduledTasks.map((u) => ({
+    taskId: u.task.id,
+    title: u.task.title,
+    remainingMinutes: getRemainingTaskMinutes(u.task).remainingStudyMinutes,
+    reason: u.reason,
+  }));
+
+  // Keep deterministic ordering
+  moved.sort((a, b) => (a.toDate || "9999").localeCompare(b.toDate || "9999") || a.taskId.localeCompare(b.taskId));
+  deadlineSlips.sort((a, b) => b.slipDays - a.slipDays || a.taskId.localeCompare(b.taskId));
+
+  return {
+    unchangedCount,
+    carriedOver,
+    moved,
+    newlyUnscheduled,
+    deadlineSlips,
+  };
+}
+
+/**
+ * Non-destructive partial replanner:
+ * Only reschedules remaining uncompleted effort (respecting saved video timestamps,
+ * pinned slots, completed lectures, and SmartSight blocked time) and returns a diff preview.
+ * Does NOT mutate input tasks or existing assignments.
+ */
+export function replanRemainingOnly(inputs: ReplannerInputs): PlanPreview {
+  const normalizedTasks: StudyTask[] = inputs.tasks.map((t) => {
+    if (t.isBlockedCommitment || t.status === "done" || t.status === "canceled") return t;
+    const rem = getRemainingTaskMinutes(t);
+    if (
+      t.type === "video" &&
+      t.videoTotalSeconds != null &&
+      t.videoStoppedAtSeconds != null &&
+      t.videoStoppedAtSeconds > 0
+    ) {
+      return {
+        ...t,
+        estimatedMinutes: Math.max(0, t.completedMinutes + rem.remainingStudyMinutes),
+      };
+    }
+    return t;
+  });
+
+  // Skip blocked commitments (like SmartSight) from task placement queue
+  const schedulableTasks = normalizedTasks.filter((t) => !t.isBlockedCommitment);
+  const preview = generateSchedulePlan({
+    ...inputs,
+    tasks: schedulableTasks,
+  });
+
+  // Assign default time buckets to every generated slot
+  const taskById = new Map(schedulableTasks.map((t) => [t.id, t]));
+  const bucketedAssignments = preview.assignments.map((a) => {
+    const task = taskById.get(a.taskId);
+    if (!task) return a;
+    return {
+      ...a,
+      timeBucket: a.timeBucket ?? inferTimeBucketForTask(task),
+    };
+  });
+
+  return {
+    ...preview,
+    assignments: bucketedAssignments,
   };
 }

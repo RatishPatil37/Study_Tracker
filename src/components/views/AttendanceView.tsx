@@ -287,7 +287,7 @@ export function AttendanceView({ appState, onRefresh }: AttendanceViewProps) {
                       type="button"
                       className={`px-3 py-1 text-[11px] rounded border border-hairline font-medium shrink-0 ${
                         isCollege
-                          ? "bg-solid-black text-solid-white dark:bg-solid-black dark:text-background"
+                          ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-950"
                           : "bg-surface-light dark:bg-surface-dark text-muted-light dark:text-muted-dark"
                       }`}
                     >

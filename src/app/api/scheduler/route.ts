@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { StudyOSRepository } from "@/data/storage";
 import { computeDayCapacity } from "@/domain/calendar";
 import { generateDateRangeIST, getTodayIST } from "@/domain/dates";
-import { generateSchedulePlan } from "@/domain/scheduler";
+import { replanRemainingOnly } from "@/domain/scheduler";
 import { PlanPreview } from "@/domain/types";
 
 export async function POST(request: NextRequest) {
@@ -36,12 +36,20 @@ export async function POST(request: NextRequest) {
       }
 
       const today = getTodayIST();
-      const startDate = "2026-10-21";
+      const startDate = today > "2026-10-21" ? today : "2026-10-21";
       const endDate = profile.targetExamDate || "2027-02-06";
-      const dateRange = generateDateRangeIST(startDate, endDate);
+      const dateRange = generateDateRangeIST(
+        startDate <= endDate ? startDate : endDate,
+        endDate
+      );
+      const timeBlocks = repo.getTimeBlocks();
+      const holidayCap =
+        timeBlocks.morningMinutes + timeBlocks.afternoonMinutes + timeBlocks.nightRecallMinutes;
 
       const dayCapacities = dateRange.map((date) =>
         computeDayCapacity(date, {
+          holidayFocusedMinutes: holidayCap || 450,
+          offCollegeWeekdayFocusedMinutes: holidayCap || 450,
           confirmedCollegeDates,
           confirmedLeaveDates,
           dayOverrides: dayOverridesMap,
@@ -50,9 +58,9 @@ export async function POST(request: NextRequest) {
 
       const currentVersion = planVersions.length > 0 ? planVersions[planVersions.length - 1].version : 0;
 
-      const preview = generateSchedulePlan({
+      const preview = replanRemainingOnly({
         tasks,
-        currentLocalDate: today < startDate ? startDate : today,
+        currentLocalDate: today,
         examDate: endDate,
         dayCapacities,
         existingAssignments,

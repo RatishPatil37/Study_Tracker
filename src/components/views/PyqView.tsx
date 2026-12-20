@@ -1,17 +1,26 @@
 "use client";
 
 import React, { useState } from "react";
-import { HelpCircle, CheckCircle2, XCircle, Clock, Plus, Filter } from "lucide-react";
-import { AppStateData } from "@/lib/api";
+import { HelpCircle, CheckCircle2, XCircle, Clock, Plus, Filter, RotateCcw, Trash2 } from "lucide-react";
+import {
+  AppStateData,
+  createRevisionFromAttempt,
+  deleteQuestionAttempt,
+  recordQuestionAttempt,
+} from "@/lib/api";
 import { QuestionAttempt } from "@/domain/types";
 
 interface PyqViewProps {
   appState: AppStateData;
   onRefresh: () => void;
+  onToast?: (msg: string, opts?: { tone?: "neutral" | "success" | "error" }) => void;
 }
 
-export function PyqView({ appState, onRefresh }: PyqViewProps) {
+export function PyqView({ appState, onRefresh, onToast }: PyqViewProps) {
   const attempts: QuestionAttempt[] = appState.attempts || [];
+  const toast = (msg: string, tone: "neutral" | "success" | "error" = "success") => {
+    if (onToast) onToast(msg, { tone });
+  };
 
   const [filterSubject, setFilterSubject] = useState("all");
   const [filterType, setFilterType] = useState<"all" | "embedded" | "independent">("all");
@@ -27,6 +36,8 @@ export function PyqView({ appState, onRefresh }: PyqViewProps) {
   const [confidence, setConfidence] = useState<"low" | "medium" | "high">("medium");
   const [timeTaken, setTimeTaken] = useState<number>(180); // seconds
   const [notes, setNotes] = useState("");
+  const [autoCreateRevision, setAutoCreateRevision] = useState(true);
+  const [creatingRevId, setCreatingRevId] = useState<string | null>(null);
 
   // Distinct questions count
   const distinctQuestionIds = new Set(attempts.map((a: QuestionAttempt) => a.stableQuestionId));
@@ -46,9 +57,8 @@ export function PyqView({ appState, onRefresh }: PyqViewProps) {
     if (!questionRef.trim()) return;
 
     try {
-      // In a full implementation, call /api/attempts or repo.recordAttempt
       const stableId = `q-${subjectId}-${year}-${questionRef.replace(/\s+/g, "_")}`;
-      const payload: Omit<QuestionAttempt, "id" | "userId"> = {
+      const payload = {
         stableQuestionId: stableId,
         subjectId,
         year,
@@ -59,21 +69,49 @@ export function PyqView({ appState, onRefresh }: PyqViewProps) {
         timeTakenSeconds: Number(timeTaken),
         notes: notes.trim() || undefined,
         attemptedAt: new Date().toISOString(),
+        createRevisionTask: result !== "correct" && autoCreateRevision,
       };
 
-      // Call API
-      const res = await fetch("/api/attempts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+      const saved = await recordQuestionAttempt(payload);
 
       setQuestionRef("");
       setNotes("");
       setOpenModal(false);
       onRefresh();
+      toast(
+        saved.revision
+          ? "Saved PYQ & added revision task to Night Recall"
+          : "Saved PYQ attempt"
+      );
     } catch (err: any) {
-      alert(`Error saving PYQ attempt: ${err.message}`);
+      toast(err.message || "Error saving PYQ attempt", "error");
+    }
+  };
+
+  const handleOneClickRevision = async (attempt: QuestionAttempt) => {
+    try {
+      setCreatingRevId(attempt.id);
+      await createRevisionFromAttempt(attempt.id, {
+        errorCategory: attempt.result === "skipped" ? "time" : "conceptual",
+        dueLocalDate: appState.today,
+        timeBucket: "night_recall",
+      });
+      onRefresh();
+      toast("Added wrong question to Night Recall & Error Notebook");
+    } catch (err: any) {
+      toast(err.message || "Failed to create revision task", "error");
+    } finally {
+      setCreatingRevId(null);
+    }
+  };
+
+  const handleDeleteAttempt = async (id: string) => {
+    try {
+      await deleteQuestionAttempt(id);
+      onRefresh();
+      toast("Deleted PYQ attempt", "neutral");
+    } catch (err: any) {
+      toast(err.message || "Failed to delete attempt", "error");
     }
   };
 
@@ -249,6 +287,17 @@ export function PyqView({ appState, onRefresh }: PyqViewProps) {
               className="w-full p-2 border border-hairline rounded bg-transparent text-xs"
             />
           </div>
+          {result !== "correct" && (
+            <label className="flex items-center gap-2 cursor-pointer text-[11px] text-amber-700 dark:text-amber-300">
+              <input
+                type="checkbox"
+                checked={autoCreateRevision}
+                onChange={(e) => setAutoCreateRevision(e.target.checked)}
+                className="accent-amber-500"
+              />
+              <span>Automatically add a Night Recall revision task &amp; Error Notebook item</span>
+            </label>
+          )}
           <div className="flex items-center justify-end gap-2 pt-2">
             <button
               type="button"
@@ -325,9 +374,29 @@ export function PyqView({ appState, onRefresh }: PyqViewProps) {
                     </div>
                   </div>
 
-                <div className="text-left sm:text-right text-[11px] shrink-0 font-mono tabular-nums text-muted-light dark:text-muted-dark pt-1 sm:pt-0 border-t sm:border-t-0 border-hairline sm:border-transparent">
-                  <div>{attempt.timeTakenSeconds}s &bull; Confidence: {attempt.confidence}</div>
-                  <div className="text-[10px]">{new Date(attempt.attemptedAt).toLocaleDateString()}</div>
+                <div className="flex items-center gap-2 shrink-0 pt-1 sm:pt-0 border-t sm:border-t-0 border-hairline sm:border-transparent">
+                  {attempt.result !== "correct" && (
+                    <button
+                      onClick={() => handleOneClickRevision(attempt)}
+                      disabled={creatingRevId === attempt.id}
+                      className="flex items-center gap-1 px-2 py-1 rounded border border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[10px] font-medium hover:bg-amber-500/20"
+                      title="Convert this wrong/skipped question into a Night Recall revision task"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Make revision task</span>
+                    </button>
+                  )}
+                  <div className="text-left sm:text-right text-[11px] font-mono tabular-nums text-muted-light dark:text-muted-dark">
+                    <div>{attempt.timeTakenSeconds}s &bull; {attempt.confidence}</div>
+                    <div className="text-[10px]">{new Date(attempt.attemptedAt).toLocaleDateString()}</div>
+                  </div>
+                  <button
+                    onClick={() => handleDeleteAttempt(attempt.id)}
+                    className="p-1 rounded hover:bg-rose-500/10 text-muted-light dark:text-muted-dark hover:text-rose-500"
+                    title="Delete attempt"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
             );

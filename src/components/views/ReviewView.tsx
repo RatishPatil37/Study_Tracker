@@ -89,7 +89,7 @@ export function ReviewView({ appState, onRefresh }: ReviewViewProps) {
               onClick={() => setActiveTab("notebook")}
               className={`px-3 py-1 rounded transition-colors ${
                 activeTab === "notebook"
-                  ? "bg-solid-black text-solid-white dark:bg-solid-black dark:text-background font-medium"
+                  ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-950 font-medium"
                   : "text-muted-light dark:text-muted-dark hover:text-foreground"
               }`}
             >
@@ -99,7 +99,7 @@ export function ReviewView({ appState, onRefresh }: ReviewViewProps) {
               onClick={() => setActiveTab("weekly")}
               className={`px-3 py-1 rounded transition-colors ${
                 activeTab === "weekly"
-                  ? "bg-solid-black text-solid-white dark:bg-solid-black dark:text-background font-medium"
+                  ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-950 font-medium"
                   : "text-muted-light dark:text-muted-dark hover:text-foreground"
               }`}
             >

@@ -26,8 +26,8 @@ const config: Config = {
           dark: "#A3A3A3",
         },
         solid: {
-          black: "#111111",
-          white: "#F5F5F5",
+          black: "var(--solid-black)",
+          white: "var(--solid-white)",
         },
       },
       fontFamily: {

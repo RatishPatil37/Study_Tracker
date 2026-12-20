@@ -347,6 +347,61 @@ export function MocksView({ appState, onRefresh }: MocksViewProps) {
           </div>
         )}
       </div>
+
+      {/* Subject Marks-Readiness Matrix (Separates Lectures vs PYQ Accuracy vs Open Errors) */}
+      {appState.readiness?.bySubject && appState.readiness.bySubject.length > 0 && (
+        <div className="border border-hairline rounded-lg overflow-hidden">
+          <div className="px-3.5 py-2.5 bg-surface-light dark:bg-surface-dark border-b border-hairline flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider">
+              Subject Readiness (Coverage vs Marks Signals)
+            </span>
+            <span className="text-[10px] text-muted-light dark:text-muted-dark">
+              Lectures ≠ Mastery
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs min-w-[540px]">
+              <thead className="border-b border-hairline text-[10px] uppercase tracking-wider text-muted-light dark:text-muted-dark">
+                <tr>
+                  <th className="p-2.5">Subject</th>
+                  <th className="p-2.5">Lectures Done</th>
+                  <th className="p-2.5">PYQ Correct / Attempted</th>
+                  <th className="p-2.5">Reviews Due</th>
+                  <th className="p-2.5">Open Errors</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-hairline font-mono tabular-nums">
+                {appState.readiness.bySubject.map((row) => (
+                  <tr key={row.subjectId} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/50">
+                    <td className="p-2.5 font-sans font-medium flex items-center gap-1.5">
+                      <span>{row.subjectName}</span>
+                      {row.isWeak && (
+                        <span className="px-1.5 py-px text-[9px] font-mono rounded border border-rose-500/30 bg-rose-500/10 text-rose-500">
+                          Weak
+                        </span>
+                      )}
+                    </td>
+                    <td className="p-2.5">
+                      {row.lecturesTotal > 0
+                        ? `${row.lecturesDone}/${row.lecturesTotal}`
+                        : "—"}
+                    </td>
+                    <td className="p-2.5">
+                      {row.pyqAttempted > 0
+                        ? `${row.pyqCorrect}/${row.pyqAttempted} (${row.pyqAccuracyPercent}%)`
+                        : "—"}
+                    </td>
+                    <td className={`p-2.5 ${row.reviewsDue > 0 ? "text-amber-500 font-semibold" : ""}`}>
+                      {row.reviewsDue}
+                    </td>
+                    <td className="p-2.5">{row.openErrors}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
