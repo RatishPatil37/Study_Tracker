@@ -108,64 +108,121 @@ export const SEED_SUBJECTS: SubjectMetadata[] = [
     baseline: "prior_knowledge",
     notes: "Previous crash-course completed with some PYQs. Status: lectures_done, NOT mastered.",
   },
-  // ESE subjects (historical / college records)
-  {
-    id: "subj-ese-dmm",
-    name: "Disaster Management (DMM)",
-    code: "DMM",
-    category: "ese_only",
-    baseline: "prior_knowledge",
-    weightESE: 1,
-    notes: "IA: 19/20, Needs 61/80 in sem exam for 80 total.",
-  },
-  {
-    id: "subj-ese-dl",
-    name: "Deep Learning",
-    code: "DL",
-    category: "ese_only",
-    baseline: "prior_knowledge",
-    weightESE: 2,
-    notes: "IA: 14/20, Needs 66/80 in sem exam for 80 total.",
-  },
-  {
-    id: "subj-ese-bda",
-    name: "Big Data Analytics",
-    code: "BDA",
-    category: "ese_only",
-    baseline: "neutral",
-    weightESE: 4,
-    notes: "IA: 15/20, Needs 65/80 in sem exam for 80 total. High ESE weight.",
-  },
-  {
-    id: "subj-ese-nlp",
-    name: "Natural Language Processing",
-    code: "NLP",
-    category: "ese_only",
-    baseline: "prior_knowledge",
-    weightESE: 2,
-    notes: "IA: 18/20, Needs 62/80 in sem exam for 80 total.",
-  },
-  {
-    id: "subj-ese-game-theory",
-    name: "Game Theory",
-    code: "GT",
-    category: "ese_only",
-    baseline: "weak",
-    weightESE: 5,
-    notes: "IA: 17/20, Needs 63/80 in sem exam for 80 total. High ESE weight.",
-  },
 ];
 
 /**
- * Reconciled V2 Course Variants matching the screenshot and handwritten plan.
- * Active defaults:
- *  - P&S (whole course incl. PNC): 19 lectures (L1–L8 done, L9–L19 = 26h 25m left)
- *  - DBMS: 21 lectures / 75h (L1 done ~4h est, L2–L21 = ~71h left)
- *  - DWM: 10h full course
+ * Exact Dec 21–31, 2026 daily sprint plan from user's schedule.
+ */
+export const DEC_2026_SPRINT_PLAN: {
+  date: string;
+  label: string;
+  pncTarget: string;
+  dbmsTarget: string;
+  isLighterDay?: boolean;
+  note?: string;
+}[] = [
+  { date: "2026-12-21", label: "Dec 21", pncTarget: "L9–10 + L11 up to 2:02", dbmsTarget: "L2 (1)" },
+  { date: "2026-12-22", label: "Dec 22", pncTarget: "Finish L11, L12–13 + L14 up to 0:50", dbmsTarget: "L3 (1)" },
+  { date: "2026-12-23", label: "Dec 23", pncTarget: "Finish L14, L15–16 + L17 up to 0:51", dbmsTarget: "L4 (1)" },
+  { date: "2026-12-24", label: "Dec 24", pncTarget: "Finish L17 + L18–19 ✓", dbmsTarget: "L5 (1)" },
+  { date: "2026-12-25", label: "Dec 25 🎂", pncTarget: "Done", dbmsTarget: "L6–7 (2), lighter day", isLighterDay: true, note: "Birthday — lighter day" },
+  { date: "2026-12-26", label: "Dec 26", pncTarget: "Done", dbmsTarget: "L8–10 (3)" },
+  { date: "2026-12-27", label: "Dec 27", pncTarget: "Done", dbmsTarget: "L11–14 (4)" },
+  { date: "2026-12-28", label: "Dec 28", pncTarget: "Done", dbmsTarget: "L15–17 (3)" },
+  { date: "2026-12-29", label: "Dec 29", pncTarget: "Done", dbmsTarget: "L18–21 (4) ✓" },
+  { date: "2026-12-30", label: "Dec 30", pncTarget: "—", dbmsTarget: "Overflow if needed; otherwise start DWM" },
+  { date: "2026-12-31", label: "Dec 31", pncTarget: "—", dbmsTarget: "Finish DWM ✓" },
+];
+
+/**
+ * Computes auto-recalculated daily pace needed to hit a course deadline.
+ */
+export function computeDeadlinePace(params: {
+  today: string;
+  deadlineDate?: string;
+  remainingVideoMinutes: number;
+  remainingLectures: number;
+  playbackSpeed?: number;
+  examDate?: string;
+}): {
+  daysLeft: number;
+  videoMinutesPerDay: number;
+  watchMinutesPerDay: number;
+  lecturesPerDay: number;
+  status: "ok" | "tight" | "overdue" | "past_exam" | "done" | "no_deadline";
+} {
+  const {
+    today,
+    deadlineDate,
+    remainingVideoMinutes,
+    remainingLectures,
+    playbackSpeed = 1.5,
+    examDate = "2027-02-06",
+  } = params;
+
+  if (remainingVideoMinutes <= 0 && remainingLectures <= 0) {
+    return {
+      daysLeft: 0,
+      videoMinutesPerDay: 0,
+      watchMinutesPerDay: 0,
+      lecturesPerDay: 0,
+      status: "done",
+    };
+  }
+  if (!deadlineDate) {
+    return {
+      daysLeft: 0,
+      videoMinutesPerDay: 0,
+      watchMinutesPerDay: 0,
+      lecturesPerDay: 0,
+      status: "no_deadline",
+    };
+  }
+
+  const todayMs = new Date(`${today}T00:00:00+05:30`).getTime();
+  const dlMs = new Date(`${deadlineDate}T00:00:00+05:30`).getTime();
+  const diffDays = Math.round((dlMs - todayMs) / 86400000);
+  const inclusiveDays = diffDays + 1;
+
+  if (diffDays < 0) {
+    return {
+      daysLeft: diffDays,
+      videoMinutesPerDay: remainingVideoMinutes,
+      watchMinutesPerDay: Math.round(remainingVideoMinutes / Math.max(1, playbackSpeed)),
+      lecturesPerDay: remainingLectures,
+      status: "overdue",
+    };
+  }
+
+  const videoMinutesPerDay = Math.ceil(remainingVideoMinutes / Math.max(1, inclusiveDays));
+  const watchMinutesPerDay = Math.ceil(videoMinutesPerDay / Math.max(1, playbackSpeed));
+  const lecturesPerDay = Number((remainingLectures / Math.max(1, inclusiveDays)).toFixed(1));
+
+  let status: "ok" | "tight" | "past_exam" = "ok";
+  if (deadlineDate > examDate) {
+    status = "past_exam";
+  } else if (watchMinutesPerDay > 270) {
+    status = "tight";
+  }
+
+  return {
+    daysLeft: inclusiveDays,
+    videoMinutesPerDay,
+    watchMinutesPerDay,
+    lecturesPerDay,
+    status,
+  };
+}
+
+/**
+ * Reconciled Course List (fixed variants — no ESE, no DBMS 35h/92h, no Calculus 35h):
+ *  - P&S (whole course incl. PNC): 19 lectures (L1–L8 done, L9–L19 = 26h 25m left), deadline 24 Dec 2026
+ *  - DBMS: 21 lectures / 75h (L1 done ~4h est, L2–L21 = ~71h left), deadline 29 Dec 2026
+ *  - DWM: 10h full course, deadline 31 Dec 2026
  *  - Linear Algebra: 16 lectures · 35h
  *  - Algorithms: 17 lectures · 35h
  *  - Python + DSA: 19 lectures · up to 35h
- *  - Calculus: YT Crash Course <=8h (default) vs Full 16L · 35h (alt)
+ *  - Calculus: YT Crash Course <=8h
  *  - General Aptitude: 15h marathons
  */
 export const SEED_COURSE_VARIANTS: LectureCourseVariant[] = [
@@ -179,8 +236,8 @@ export const SEED_COURSE_VARIANTS: LectureCourseVariant[] = [
     effectiveMultiplier: 1.5,
     playbackSpeed: 1.5,
     isRuntimeEstimated: false,
-    deadlineLocalDate: "2027-01-05",
-    recordedHoursNote: "19 lectures total · L1–L8 done · 11 left (L9–L19) = 26h 25m",
+    deadlineLocalDate: "2026-12-24",
+    recordedHoursNote: "19 lectures total · L1–L8 done · 11 left (L9–L19) = 26h 25m · Target: 24 Dec",
     selected: true,
   },
   {
@@ -193,35 +250,9 @@ export const SEED_COURSE_VARIANTS: LectureCourseVariant[] = [
     effectiveMultiplier: 1.5,
     playbackSpeed: 1.5,
     isRuntimeEstimated: true,
-    deadlineLocalDate: "2027-01-18",
-    recordedHoursNote: "~71h left if L1 was 4h (edit L1 actual runtime for exact balance)",
+    deadlineLocalDate: "2026-12-29",
+    recordedHoursNote: "~71h left if L1 was 4h (edit L1 actual runtime) · Target: 29 Dec",
     selected: true,
-  },
-  {
-    id: "course-dbms-crash",
-    subjectId: "subj-dbms",
-    label: "DBMS Crash Course (35h Alt)",
-    isCrashCourse: true,
-    totalLectures: null,
-    sourceRuntimeHours: 35,
-    effectiveMultiplier: 1.5,
-    playbackSpeed: 1.5,
-    isRuntimeEstimated: true,
-    recordedHoursNote: "Shorter alternative kept for reference",
-    selected: false,
-  },
-  {
-    id: "course-dbms-full",
-    subjectId: "subj-dbms",
-    label: "DBMS Legacy Full Playlist (26L · 92h)",
-    isCrashCourse: false,
-    totalLectures: 26,
-    sourceRuntimeHours: 92,
-    effectiveMultiplier: 1.5,
-    playbackSpeed: 1.5,
-    isRuntimeEstimated: false,
-    recordedHoursNote: "Legacy 92h alternative (inactive)",
-    selected: false,
   },
   {
     id: "course-dwm",
@@ -233,8 +264,8 @@ export const SEED_COURSE_VARIANTS: LectureCourseVariant[] = [
     effectiveMultiplier: 1.5,
     playbackSpeed: 1.5,
     isRuntimeEstimated: false,
-    deadlineLocalDate: "2027-01-10",
-    recordedHoursNote: "Full course · 10h recorded",
+    deadlineLocalDate: "2026-12-31",
+    recordedHoursNote: "Full course · 10h recorded · Target: 31 Dec",
     selected: true,
   },
   {
@@ -247,7 +278,7 @@ export const SEED_COURSE_VARIANTS: LectureCourseVariant[] = [
     effectiveMultiplier: 1.5,
     playbackSpeed: 1.5,
     isRuntimeEstimated: false,
-    deadlineLocalDate: "2027-01-22",
+    deadlineLocalDate: "2027-01-12",
     recordedHoursNote: "Handwritten plan: 16 lectures · 35h",
     selected: true,
   },
@@ -261,7 +292,7 @@ export const SEED_COURSE_VARIANTS: LectureCourseVariant[] = [
     effectiveMultiplier: 1.5,
     playbackSpeed: 1.5,
     isRuntimeEstimated: false,
-    deadlineLocalDate: "2027-01-26",
+    deadlineLocalDate: "2027-01-20",
     recordedHoursNote: "Handwritten plan: 17 lectures · 35h",
     selected: true,
   },
@@ -275,7 +306,7 @@ export const SEED_COURSE_VARIANTS: LectureCourseVariant[] = [
     effectiveMultiplier: 1.5,
     playbackSpeed: 1.5,
     isRuntimeEstimated: false,
-    deadlineLocalDate: "2027-01-29",
+    deadlineLocalDate: "2027-01-27",
     recordedHoursNote: "Up to 35h, before skipping familiar Python and repeat topics",
     selected: true,
   },
@@ -292,19 +323,6 @@ export const SEED_COURSE_VARIANTS: LectureCourseVariant[] = [
     deadlineLocalDate: "2027-01-31",
     recordedHoursNote: "Low avg weightage (<5 marks) — compact YT crash course under 8h",
     selected: true,
-  },
-  {
-    id: "course-calc",
-    subjectId: "subj-calculus",
-    label: "Calculus Full Playlist (16L · 35h Alt)",
-    isCrashCourse: false,
-    totalLectures: 16,
-    sourceRuntimeHours: 35,
-    effectiveMultiplier: 1.5,
-    playbackSpeed: 1.5,
-    isRuntimeEstimated: false,
-    recordedHoursNote: "Handwritten plan full course (inactive due to <5 marks avg weightage)",
-    selected: false,
   },
   {
     id: "course-aptitude",
@@ -393,7 +411,7 @@ export function createSeedLecturesV2(): LectureItem[] {
       skipStatus: "not_skipped",
       isCompleted: true,
       isEstimated: true,
-      deadlineLocalDate: "2027-01-05",
+      deadlineLocalDate: "2026-12-24",
     });
   });
 
@@ -414,7 +432,7 @@ export function createSeedLecturesV2(): LectureItem[] {
       skipStatus: "not_skipped",
       isCompleted: false,
       isEstimated: i !== 11,
-      deadlineLocalDate: "2027-01-05",
+      deadlineLocalDate: "2026-12-24",
     });
   });
 
@@ -432,7 +450,7 @@ export function createSeedLecturesV2(): LectureItem[] {
     skipStatus: "not_skipped",
     isCompleted: true,
     isEstimated: true,
-    deadlineLocalDate: "2027-01-18",
+    deadlineLocalDate: "2026-12-29",
     notes: "Default 4h estimate — edit to L1's actual runtime for exact remaining balance.",
   });
   for (let i = 2; i <= 21; i++) {
@@ -449,32 +467,32 @@ export function createSeedLecturesV2(): LectureItem[] {
       skipStatus: "not_skipped",
       isCompleted: false,
       isEstimated: true,
-      deadlineLocalDate: "2027-01-18",
+      deadlineLocalDate: "2026-12-29",
     });
   }
 
   // 3. Data Warehousing: 10h full course (8 editable lectures x 75m = 600m)
   pushEven("course-dwm", "subj-dwm", 8, 600, "DWM", {
     isEstimated: true,
-    deadlineLocalDate: "2027-01-10",
+    deadlineLocalDate: "2026-12-31",
   });
 
   // 4. Linear Algebra: 16 lectures · 35h (2100m)
   pushEven("course-la", "subj-linear-algebra", 16, 2100, "Linear Algebra", {
     isEstimated: true,
-    deadlineLocalDate: "2027-01-22",
+    deadlineLocalDate: "2027-01-12",
   });
 
   // 5. Algorithms: 17 lectures · 35h (2100m)
   pushEven("course-algo", "subj-algorithms", 17, 2100, "Algorithms", {
     isEstimated: true,
-    deadlineLocalDate: "2027-01-26",
+    deadlineLocalDate: "2027-01-20",
   });
 
   // 6. Python + DSA: 19 lectures · up to 35h (2100m)
   pushEven("course-py-dsa", "subj-python-dsa", 19, 2100, "Python + DSA", {
     isEstimated: true,
-    deadlineLocalDate: "2027-01-29",
+    deadlineLocalDate: "2027-01-27",
   });
 
   // 7. Calculus YT Crash Course: <=8h (4 sessions x 120m = 480m)

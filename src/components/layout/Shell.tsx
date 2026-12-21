@@ -160,7 +160,7 @@ export function Shell({
   return (
     <div className="min-h-screen flex bg-background text-foreground antialiased selection:bg-neutral-800 selection:text-white">
       {/* Desktop Sidebar */}
-      <aside className="hidden md:flex flex-col w-60 border-r border-hairline bg-surface-light dark:bg-surface-dark p-4 shrink-0 select-none">
+      <aside className="hidden md:flex flex-col w-60 h-screen sticky top-0 border-r border-hairline bg-surface-light dark:bg-surface-dark p-4 shrink-0 select-none">
         <div className="flex items-center justify-between pb-4 border-b border-hairline mb-4">
           <div className="flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
@@ -242,9 +242,9 @@ export function Shell({
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
-            <div className="text-[11px] sm:text-xs font-medium truncate">
-              <span className="text-muted-light dark:text-muted-dark hidden sm:inline">Date: </span>
-              <span className="tabular-nums font-semibold">{formatDisplayDateIST(todayStr)}</span>
+            <div className="text-sm sm:text-base font-bold tracking-tight truncate">
+              <span className="text-muted-light dark:text-muted-dark font-normal text-xs hidden sm:inline">Today · </span>
+              <span className="tabular-nums">{formatDisplayDateIST(todayStr)}</span>
             </div>
           </div>
 

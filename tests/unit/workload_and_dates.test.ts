@@ -3,6 +3,7 @@ import {
   calculateEffectiveMinutes,
   calculateSelectedWorkload,
   computeCourseProgress,
+  computeDeadlinePace,
   createSeedLecturesV2,
   formatMinutesHM,
   formatTimestamp,
@@ -50,14 +51,16 @@ describe("Workload and V2 Course Data Engine", () => {
     expect(formatMinutesHM(totalRem / 1.5)).toBe("71h 37m");
   });
 
-  it("includes LA 35h, Algo 35h, Python+DSA 35h, and Calculus YT crash course (<=8h default)", () => {
+  it("includes LA 35h, Algo 35h, Python+DSA 35h, Calculus <=8h, and removes DBMS 35h/92h & Calculus 35h", () => {
     const workload = calculateSelectedWorkload(SEED_COURSE_VARIANTS);
     expect(workload.warnings).toHaveLength(0);
     const la = SEED_COURSE_VARIANTS.find((c) => c.id === "course-la")!;
     const algo = SEED_COURSE_VARIANTS.find((c) => c.id === "course-algo")!;
     const py = SEED_COURSE_VARIANTS.find((c) => c.id === "course-py-dsa")!;
     const calcCrash = SEED_COURSE_VARIANTS.find((c) => c.id === "course-calc-crash")!;
-    const calcFull = SEED_COURSE_VARIANTS.find((c) => c.id === "course-calc")!;
+    const pStats = SEED_COURSE_VARIANTS.find((c) => c.id === "course-p-stats")!;
+    const dbms = SEED_COURSE_VARIANTS.find((c) => c.id === "course-dbms-75h")!;
+    const dwm = SEED_COURSE_VARIANTS.find((c) => c.id === "course-dwm")!;
 
     expect(la.totalLectures).toBe(16);
     expect(la.sourceRuntimeHours).toBe(35);
@@ -67,7 +70,29 @@ describe("Workload and V2 Course Data Engine", () => {
     expect(py.sourceRuntimeHours).toBe(35);
     expect(calcCrash.selected).toBe(true);
     expect(calcCrash.sourceRuntimeHours).toBeLessThanOrEqual(8);
-    expect(calcFull.selected).toBe(false);
+
+    // Unused variants removed
+    expect(SEED_COURSE_VARIANTS.find((c) => c.id === "course-calc")).toBeUndefined();
+    expect(SEED_COURSE_VARIANTS.find((c) => c.id === "course-dbms-crash")).toBeUndefined();
+    expect(SEED_COURSE_VARIANTS.find((c) => c.id === "course-dbms-full")).toBeUndefined();
+
+    // Fixed Dec 2026 deadlines from schedule screenshot
+    expect(pStats.deadlineLocalDate).toBe("2026-12-24");
+    expect(dbms.deadlineLocalDate).toBe("2026-12-29");
+    expect(dwm.deadlineLocalDate).toBe("2026-12-31");
+  });
+
+  it("auto-calculates daily pace from a selected course deadline", () => {
+    const pace = computeDeadlinePace({
+      today: "2026-12-21",
+      deadlineDate: "2026-12-24",
+      remainingVideoMinutes: 1585, // 26h 25m
+      remainingLectures: 11,
+      playbackSpeed: 1.5,
+    });
+    expect(pace.daysLeft).toBe(4); // Dec 21, 22, 23, 24 inclusive
+    expect(pace.videoMinutesPerDay).toBe(397);
+    expect(pace.lecturesPerDay).toBe(2.8);
   });
 
   it("rebalances DBMS remaining estimated lectures when L1 actual runtime is updated", () => {
@@ -84,10 +109,10 @@ describe("Workload and V2 Course Data Engine", () => {
   });
 
   it("warns if duplicate variants for the same subject are active simultaneously", () => {
-    const bothActive = SEED_COURSE_VARIANTS.map((c) => {
-      if (c.id === "course-dbms-full") return { ...c, selected: true };
-      return c;
-    });
+    const bothActive = [
+      ...SEED_COURSE_VARIANTS,
+      { ...SEED_COURSE_VARIANTS[0], id: "course-p-stats-dup", selected: true },
+    ];
     const workload = calculateSelectedWorkload(bothActive);
     expect(workload.warnings.length).toBeGreaterThan(0);
     expect(workload.warnings[0]).toContain("DUPLICATE COURSE SELECTION");

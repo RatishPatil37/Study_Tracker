@@ -311,39 +311,6 @@ export function createDefaultUserStore(userId: string): UserDatabaseStore {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     },
-    // End-Sem Exam Tasks (ESE window 16-27 Nov)
-    {
-      id: `task-ese-game-theory`,
-      userId,
-      type: "ese",
-      subjectId: "subj-ese-game-theory",
-      title: "Game Theory ESE Preparation (Highest ESE weight)",
-      estimatedMinutes: 30 * 60, // 30h
-      completedMinutes: 0,
-      status: "todo",
-      pinned: false,
-      priority: 1,
-      why: "ESE Exam: Game Theory confusing; needs 63/80",
-      prerequisites: [],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    },
-    {
-      id: `task-ese-bda`,
-      userId,
-      type: "ese",
-      subjectId: "subj-ese-bda",
-      title: "Big Data Analytics ESE Preparation",
-      estimatedMinutes: 25 * 60,
-      completedMinutes: 0,
-      status: "todo",
-      pinned: false,
-      priority: 1,
-      why: "ESE Exam: BDA new subject; needs 65/80",
-      prerequisites: [],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    },
   ];
 
   // Seed Historical Baseline Mock (Section 1: GATE DA 2026 with 21/100 marks)

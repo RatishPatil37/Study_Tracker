@@ -1,17 +1,14 @@
 /**
- * StudyOS Non-Destructive Schema Migration (V1 -> V2)
- * Guarantees:
- *   - NEVER resets completed lectures, study sessions, mocks (incl. 21/100 baseline),
- *     errors, PYQ attempts, attendance records, day overrides, or custom user tasks.
- *   - Reconciles courses to match verified screenshot & user confirmations:
- *       * P&S (whole course incl. PNC): 19L, L1–L8 done, L9–L19 = 26h 25m left
- *       * DBMS: 21L / 75h, L1 done (~4h est), L2–L21 = ~71h left
- *       * DWM: 10h full course
- *       * Linear Algebra: 16L · 35h
- *       * Algorithms: 17L · 35h
- *       * Python + DSA: 19L · up to 35h
- *       * Calculus: YT crash course (<=8h) default; 16L · 35h full preserved as alt
- *   - Idempotent: running twice produces the exact same store.
+ * StudyOS Non-Destructive Schema Migration (V1 -> V2 -> V3)
+ * V3 updates:
+ *   - Removes completed ESE exam subjects & tasks (exam finished in Nov 2026)
+ *   - Removes unused course variants: DBMS 35h/92h and Calculus 35h
+ *   - Applies fixed Dec 2026 deadlines:
+ *       * P&S / PNC: 2026-12-24 (L9-10 + L11 up to 2:02 on Dec 21)
+ *       * DBMS (21L / 75h): 2026-12-29 (L2 on Dec 21)
+ *       * DWM (10h): 2026-12-31
+ *   - NEVER resets existing GATE lecture completions, timestamps, mocks (incl. 21/100),
+ *     sessions, PYQ attempts, errors, attendance, or day overrides.
  */
 
 import { LectureCourseVariant, LectureItem, StudyTask } from "../domain/types";
@@ -23,12 +20,18 @@ import {
 } from "../domain/workload";
 import type { UserDatabaseStore } from "./storage";
 
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
+
+const REMOVED_COURSE_IDS = new Set([
+  "course-dbms-crash",
+  "course-dbms-full",
+  "course-calc",
+]);
 
 export function migrateUserStoreToV2(store: UserDatabaseStore): boolean {
   let changed = false;
 
-  // 1. Ensure schemaVersion & profile defaults (SmartSight 9:30-11:00 p.m., Night Recall 11-12)
+  // 1. Ensure profile defaults (SmartSight 9:30-11:00 p.m., Night Recall 11-12)
   if (!store.profile.settings) {
     store.profile.settings = {};
     changed = true;
@@ -38,26 +41,7 @@ export function migrateUserStoreToV2(store: UserDatabaseStore): boolean {
     changed = true;
   }
 
-  // 2. Reconcile subjects metadata (preserve custom user subjects)
-  const existingSubjectIds = new Set(store.subjects.map((s) => s.id));
-  for (const seedSubj of SEED_SUBJECTS) {
-    if (!existingSubjectIds.has(seedSubj.id)) {
-      store.subjects.push({ ...seedSubj });
-      changed = true;
-    } else {
-      const idx = store.subjects.findIndex((s) => s.id === seedSubj.id);
-      if (idx !== -1 && (store.schemaVersion ?? 1) < CURRENT_SCHEMA_VERSION) {
-        store.subjects[idx] = {
-          ...store.subjects[idx],
-          name: seedSubj.name,
-          notes: seedSubj.notes,
-        };
-        changed = true;
-      }
-    }
-  }
-
-  // 3. Already at V2? Just ensure missing arrays exist and return.
+  // 2. Already at V3? Just ensure missing arrays exist.
   if ((store.schemaVersion ?? 1) >= CURRENT_SCHEMA_VERSION) {
     if (!Array.isArray(store.lectures)) {
       store.lectures = [];
@@ -70,47 +54,83 @@ export function migrateUserStoreToV2(store: UserDatabaseStore): boolean {
     return changed;
   }
 
-  // 4. V1 -> V2 Courses reconciliation (preserve user selections ONLY if already migrated; for V1 apply verified screenshot updates)
+  // 3. Reconcile subjects & remove completed ESE subjects
+  const beforeSubjectsLen = (store.subjects || []).length;
+  store.subjects = (store.subjects || []).filter(
+    (s) => s.category !== "ese_only" && !s.id.startsWith("subj-ese")
+  );
+  if (store.subjects.length !== beforeSubjectsLen) changed = true;
+
+  const existingSubjectIds = new Set(store.subjects.map((s) => s.id));
+  for (const seedSubj of SEED_SUBJECTS) {
+    if (!existingSubjectIds.has(seedSubj.id)) {
+      store.subjects.push({ ...seedSubj });
+      changed = true;
+    } else {
+      const idx = store.subjects.findIndex((s) => s.id === seedSubj.id);
+      if (idx !== -1) {
+        store.subjects[idx] = {
+          ...store.subjects[idx],
+          name: seedSubj.name,
+          notes: seedSubj.notes,
+        };
+      }
+    }
+  }
+
+  // 4. Reconcile courses: remove DBMS 35h/92h & Calculus 35h, keep user's fixed deadlines updated
   const oldCoursesById = new Map<string, LectureCourseVariant>();
   for (const c of store.courses || []) {
-    oldCoursesById.set(c.id, c);
+    if (!REMOVED_COURSE_IDS.has(c.id)) {
+      oldCoursesById.set(c.id, c);
+    }
   }
 
   const nextCourses: LectureCourseVariant[] = SEED_COURSE_VARIANTS.map((seed) => {
     const prev = oldCoursesById.get(seed.id);
     if (!prev) return { ...seed };
+    // Apply new V3 screenshot deadlines for P&S, DBMS, DWM when migrating from <V3
+    const forceNewDeadline =
+      seed.id === "course-p-stats" ||
+      seed.id === "course-dbms-75h" ||
+      seed.id === "course-dwm";
     return {
       ...seed,
-      deadlineLocalDate: prev.deadlineLocalDate ?? seed.deadlineLocalDate,
+      selected: true,
+      deadlineLocalDate: forceNewDeadline
+        ? seed.deadlineLocalDate
+        : prev.deadlineLocalDate ?? seed.deadlineLocalDate,
       playbackSpeed: prev.playbackSpeed ?? seed.playbackSpeed ?? 1.5,
       notes: prev.notes ?? seed.notes,
     };
   });
 
-  // Preserve any custom user-created courses not in SEED_COURSE_VARIANTS
+  // Preserve any custom user-created courses not in SEED_COURSE_VARIANTS or REMOVED_COURSE_IDS
   const seedCourseIds = new Set(SEED_COURSE_VARIANTS.map((c) => c.id));
   for (const c of store.courses || []) {
-    if (!seedCourseIds.has(c.id)) {
+    if (!seedCourseIds.has(c.id) && !REMOVED_COURSE_IDS.has(c.id)) {
       nextCourses.push(c);
     }
   }
   store.courses = nextCourses;
   changed = true;
 
-  // 5. Seed/merge lecture items WITHOUT overwriting any existing completed or manually edited lectures
+  // 5. Merge lecture items non-destructively (removing only deleted variants)
   const seedLectures = createSeedLecturesV2();
+  const keptExistingLectures = (store.lectures || []).filter(
+    (l) => !REMOVED_COURSE_IDS.has(l.courseVariantId) && !l.subjectId.startsWith("subj-ese")
+  );
   const existingLecturesById = new Map<string, LectureItem>();
-  for (const lec of store.lectures || []) {
+  for (const lec of keptExistingLectures) {
     existingLecturesById.set(lec.id, lec);
   }
 
-  const mergedLectures: LectureItem[] = [...(store.lectures || [])];
+  const mergedLectures: LectureItem[] = [...keptExistingLectures];
   for (const seedLec of seedLectures) {
     const existing = existingLecturesById.get(seedLec.id);
     if (!existing) {
       mergedLectures.push(seedLec);
     } else {
-      // Never lose completion or watched progress
       if (seedLec.isCompleted && !existing.isCompleted) {
         existing.isCompleted = true;
         existing.watchedSeconds = Math.max(
@@ -121,121 +141,198 @@ export function migrateUserStoreToV2(store: UserDatabaseStore): boolean {
       if (existing.runtimeSeconds == null && existing.runtimeMinutes != null) {
         existing.runtimeSeconds = existing.runtimeMinutes * 60;
       }
+      if (
+        seedLec.courseVariantId === "course-p-stats" ||
+        seedLec.courseVariantId === "course-dbms-75h" ||
+        seedLec.courseVariantId === "course-dwm"
+      ) {
+        existing.deadlineLocalDate = seedLec.deadlineLocalDate;
+      }
     }
   }
   store.lectures = mergedLectures;
 
-  // 6. Seed clean, actionable Today starter tasks ONLY if user doesn't already have lecture-linked tasks
-  const hasLectureTasks = (store.tasks || []).some((t) => Boolean(t.lectureId));
-  if (!hasLectureTasks) {
-    const now = new Date().toISOString();
-    const todayDefault = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Kolkata",
-    }).format(new Date());
-
-    const pStatsL9 = store.lectures.find((l) => l.id === "lec-course-p-stats-9");
-    const dbmsL2 = store.lectures.find((l) => l.id === "lec-course-dbms-75h-2");
-
-    const starterTasks: StudyTask[] = [];
-    if (pStatsL9 && !pStatsL9.isCompleted) {
-      const mins = pStatsL9.runtimeMinutes ?? 146;
-      starterTasks.push({
-        id: "task-lec-pstats-9",
-        userId: store.profile.id,
-        type: "video",
-        subjectId: "subj-prob-stats",
-        lectureId: pStatsL9.id,
-        title: "P&S / PNC L9",
-        estimatedMinutes: mins,
-        completedMinutes: 0,
-        videoTotalSeconds: mins * 60,
-        videoStoppedAtSeconds: pStatsL9.watchedSeconds ?? 0,
-        timeBucket: "morning",
-        sourceRef: { kind: "lecture", id: pStatsL9.id },
-        dueLocalDate: todayDefault,
-        status: "todo",
-        pinned: false,
-        priority: 1,
-        why: "Next uncompleted P&S / PNC lecture (L1–L8 done)",
-        prerequisites: [],
-        createdAt: now,
-        updatedAt: now,
-      });
+  // 6. Remove completed ESE tasks & legacy giant blobs; preserve all real GATE progress
+  const removedTaskIds = new Set<string>();
+  store.tasks = (store.tasks || []).filter((t) => {
+    const isEse = t.type === "ese" || t.subjectId.startsWith("subj-ese");
+    if (isEse) {
+      removedTaskIds.add(t.id);
+      return false;
     }
-    if (dbmsL2 && !dbmsL2.isCompleted) {
-      const mins = dbmsL2.runtimeMinutes ?? 213;
-      starterTasks.push({
-        id: "task-lec-dbms-2",
-        userId: store.profile.id,
-        type: "video",
-        subjectId: "subj-dbms",
-        lectureId: dbmsL2.id,
-        title: "DBMS L2 (~est)",
-        estimatedMinutes: mins,
-        completedMinutes: 0,
-        videoTotalSeconds: mins * 60,
-        videoStoppedAtSeconds: dbmsL2.watchedSeconds ?? 0,
-        timeBucket: "afternoon_2_6",
-        sourceRef: { kind: "lecture", id: dbmsL2.id },
-        dueLocalDate: todayDefault,
-        status: "todo",
-        pinned: false,
-        priority: 1,
-        why: "Next uncompleted DBMS lecture (L1 done; edit L1 runtime for exact balance)",
-        prerequisites: [],
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
+    return true;
+  });
+  if (removedTaskIds.size > 0) {
+    store.assignments = (store.assignments || []).filter((a) => !removedTaskIds.has(a.taskId));
+  }
 
-    // Add a clean Night Recall task (11:00 p.m. - 12:00 a.m.)
-    starterTasks.push({
-      id: "task-night-recall-gate",
+  // Cancel superseded coarse V1 aggregate blobs so they never double-count
+  const legacyBlobIds = new Set([
+    "task-la-core",
+    "task-prob-core",
+    "task-calc-core",
+    "task-py-core",
+    "task-algo-core",
+    "task-dwm-core",
+    "task-dbms-core",
+    "task-aptitude-core",
+  ]);
+  const now = new Date().toISOString();
+  for (const t of store.tasks) {
+    if (legacyBlobIds.has(t.id) && t.status !== "done") {
+      t.status = "canceled";
+      t.why = "Superseded by V3 lecture-level schedule (progress preserved).";
+      t.updatedAt = now;
+    }
+  }
+
+  // Seed clean starter tasks for Dec 21 matching user's screenshot if no lecture tasks exist yet
+  const todayDefault = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+  }).format(new Date());
+
+  const ensureTask = (task: StudyTask) => {
+    if (!store.tasks.some((t) => t.id === task.id)) {
+      store.tasks.push(task);
+    }
+  };
+
+  const pStatsL9 = store.lectures.find((l) => l.id === "lec-course-p-stats-9");
+  const pStatsL10 = store.lectures.find((l) => l.id === "lec-course-p-stats-10");
+  const pStatsL11 = store.lectures.find((l) => l.id === "lec-course-p-stats-11");
+  const dbmsL2 = store.lectures.find((l) => l.id === "lec-course-dbms-75h-2");
+
+  // Update existing L9 label/due date if present
+  const existingL9Task = store.tasks.find((t) => t.id === "task-lec-pstats-9");
+  if (existingL9Task && existingL9Task.status !== "done") {
+    existingL9Task.dueLocalDate = todayDefault;
+    existingL9Task.why = "Dec 21 target: P&S / PNC L9–10 + L11 up to 2:02 (Deadline: 24 Dec)";
+  } else if (pStatsL9 && !pStatsL9.isCompleted) {
+    const mins = pStatsL9.runtimeMinutes ?? 146;
+    ensureTask({
+      id: "task-lec-pstats-9",
       userId: store.profile.id,
-      type: "revision",
+      type: "video",
       subjectId: "subj-prob-stats",
-      title: "Night Recall: Active formula & error review",
-      estimatedMinutes: 60,
+      lectureId: pStatsL9.id,
+      title: "P&S / PNC L9",
+      estimatedMinutes: mins,
       completedMinutes: 0,
-      timeBucket: "night_recall",
+      videoTotalSeconds: mins * 60,
+      videoStoppedAtSeconds: pStatsL9.watchedSeconds ?? 0,
+      timeBucket: "morning",
+      sourceRef: { kind: "lecture", id: pStatsL9.id },
       dueLocalDate: todayDefault,
       status: "todo",
       pinned: false,
-      priority: 2,
-      why: "Daily 11:00 p.m.–12:00 a.m. GATE DA revision block (after SmartSight)",
+      priority: 1,
+      why: "Dec 21 target: L9–10 + L11 up to 2:02 (Deadline: 24 Dec)",
       prerequisites: [],
       createdAt: now,
       updatedAt: now,
     });
-
-    // Update legacy giant aggregate video tasks so they don't double-count against lecture-level workload
-    // We mark them with concise notes & keep them in backlog/deferred without deleting history!
-    const legacyBlobIds = new Set([
-      "task-la-core",
-      "task-prob-core",
-      "task-calc-core",
-      "task-py-core",
-      "task-algo-core",
-      "task-dwm-core",
-      "task-dbms-core",
-      "task-aptitude-core",
-    ]);
-    for (const t of store.tasks || []) {
-      if (legacyBlobIds.has(t.id) && t.status !== "done") {
-        t.status = "canceled"; // Replaced by granular lecture tracking — preserved in audit trail
-        t.why = `${t.why ? t.why + " · " : ""}Superseded by V2 lecture-level tracking (progress preserved).`;
-        t.updatedAt = now;
-      }
-    }
-
-    // Append starter tasks (avoiding duplicate IDs)
-    const existingTaskIds = new Set((store.tasks || []).map((t) => t.id));
-    for (const st of starterTasks) {
-      if (!existingTaskIds.has(st.id)) {
-        store.tasks.push(st);
-      }
-    }
   }
+
+  if (pStatsL10 && !pStatsL10.isCompleted) {
+    const mins = pStatsL10.runtimeMinutes ?? 146;
+    ensureTask({
+      id: "task-lec-pstats-10",
+      userId: store.profile.id,
+      type: "video",
+      subjectId: "subj-prob-stats",
+      lectureId: pStatsL10.id,
+      title: "P&S / PNC L10",
+      estimatedMinutes: mins,
+      completedMinutes: 0,
+      videoTotalSeconds: mins * 60,
+      videoStoppedAtSeconds: pStatsL10.watchedSeconds ?? 0,
+      timeBucket: "morning",
+      sourceRef: { kind: "lecture", id: pStatsL10.id },
+      dueLocalDate: todayDefault,
+      status: "todo",
+      pinned: false,
+      priority: 1,
+      why: "Dec 21 target: L9–10 + L11 up to 2:02 (Deadline: 24 Dec)",
+      prerequisites: [],
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  if (pStatsL11 && !pStatsL11.isCompleted) {
+    const mins = pStatsL11.runtimeMinutes ?? 122;
+    ensureTask({
+      id: "task-lec-pstats-11",
+      userId: store.profile.id,
+      type: "video",
+      subjectId: "subj-prob-stats",
+      lectureId: pStatsL11.id,
+      title: "P&S / PNC L11 (up to 2:02)",
+      estimatedMinutes: mins,
+      completedMinutes: 0,
+      videoTotalSeconds: mins * 60,
+      videoStoppedAtSeconds: pStatsL11.watchedSeconds ?? 0,
+      timeBucket: "afternoon_2_6",
+      sourceRef: { kind: "lecture", id: pStatsL11.id },
+      dueLocalDate: todayDefault,
+      status: "todo",
+      pinned: false,
+      priority: 1,
+      why: "Dec 21 target: watch up to 2:02, carry over any remaining video minutes (Deadline: 24 Dec)",
+      prerequisites: [],
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  const existingDbmsL2 = store.tasks.find((t) => t.id === "task-lec-dbms-2");
+  if (existingDbmsL2 && existingDbmsL2.status !== "done") {
+    existingDbmsL2.dueLocalDate = todayDefault;
+    existingDbmsL2.why = "Dec 21 target: DBMS L2 (Deadline: 29 Dec)";
+  } else if (dbmsL2 && !dbmsL2.isCompleted) {
+    const mins = dbmsL2.runtimeMinutes ?? 213;
+    ensureTask({
+      id: "task-lec-dbms-2",
+      userId: store.profile.id,
+      type: "video",
+      subjectId: "subj-dbms",
+      lectureId: dbmsL2.id,
+      title: "DBMS L2 (~est)",
+      estimatedMinutes: mins,
+      completedMinutes: 0,
+      videoTotalSeconds: mins * 60,
+      videoStoppedAtSeconds: dbmsL2.watchedSeconds ?? 0,
+      timeBucket: "afternoon_2_6",
+      sourceRef: { kind: "lecture", id: dbmsL2.id },
+      dueLocalDate: todayDefault,
+      status: "todo",
+      pinned: false,
+      priority: 1,
+      why: "Dec 21 target: DBMS L2 (Deadline: 29 Dec)",
+      prerequisites: [],
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  ensureTask({
+    id: "task-night-recall-gate",
+    userId: store.profile.id,
+    type: "revision",
+    subjectId: "subj-prob-stats",
+    title: "Night Recall: Active formula & error review",
+    estimatedMinutes: 60,
+    completedMinutes: 0,
+    timeBucket: "night_recall",
+    dueLocalDate: todayDefault,
+    status: "todo",
+    pinned: false,
+    priority: 2,
+    why: "Daily 11:00 p.m.–12:00 a.m. GATE DA revision block (after SmartSight)",
+    prerequisites: [],
+    createdAt: now,
+    updatedAt: now,
+  });
 
   // 7. Record migration audit entry
   if (!Array.isArray(store.migrationLog)) {
@@ -243,9 +340,9 @@ export function migrateUserStoreToV2(store: UserDatabaseStore): boolean {
   }
   store.migrationLog.push({
     version: CURRENT_SCHEMA_VERSION,
-    appliedAt: new Date().toISOString(),
+    appliedAt: now,
     summary:
-      "Migrated to V2: P&S (19L, L1–8 done, 26h25m left), DBMS (21L/75h, L1 done ~4h est), DWM (10h), LA/Algo/Py+DSA (35h each), Calculus YT crash (<=8h), SmartSight 9:30–11:00 p.m. block + Night Recall 11–12. All existing progress preserved.",
+      "Migrated to V3: removed ESE section, removed DBMS 35h/92h & Calculus 35h variants, applied fixed deadlines (P&S 24 Dec, DBMS 29 Dec, DWM 31 Dec) and Dec 21 sprint targets.",
   });
 
   store.schemaVersion = CURRENT_SCHEMA_VERSION;

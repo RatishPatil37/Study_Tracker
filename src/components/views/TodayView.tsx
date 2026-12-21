@@ -180,12 +180,15 @@ export function TodayView({
     (e) => e.status !== "mastered" && e.nextReviewDate <= today
   );
 
-  // Upcoming milestones strictly AFTER or ON today (never show stale Oct/Nov cards!)
+  // Upcoming milestones strictly AFTER or ON today (with exact sprint deadlines)
   const upcomingMilestones = [
-    { date: "2027-01-10", label: "Holiday Mode ends", color: "bg-emerald-500" },
-    { date: "2027-01-11", label: "College resumes (alt. days)", color: "bg-teal-500" },
-    { date: "2027-01-26", label: "Republic Day holiday", color: "bg-blue-500" },
-    { date: examDateStr, label: "GATE DA 2027 (provisional)", color: "bg-rose-500" },
+    { date: "2026-12-24", label: "P&S / PNC done", color: "bg-emerald-500" },
+    { date: "2026-12-25", label: "Birthday · lighter day", color: "bg-amber-400" },
+    { date: "2026-12-29", label: "DBMS (21L/75h) done", color: "bg-blue-500" },
+    { date: "2026-12-31", label: "DWM (10h) done", color: "bg-violet-500" },
+    { date: "2027-01-11", label: "College resumes", color: "bg-teal-500" },
+    { date: "2027-01-26", label: "Republic Day", color: "bg-sky-500" },
+    { date: examDateStr, label: "GATE DA 2027", color: "bg-rose-500" },
   ].filter((m) => m.date >= today);
 
   // Handlers
@@ -578,7 +581,7 @@ export function TodayView({
         <div className="space-y-0.5">
           <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="text-xl md:text-2xl font-bold tracking-tight">Today</h1>
-            <span className="text-xs font-mono text-muted-light dark:text-muted-dark tabular-nums">
+            <span className="text-sm md:text-base font-mono font-semibold text-foreground tabular-nums">
               {formatDisplayDateIST(today)}
             </span>
             <span className="px-2 py-0.5 rounded-full border border-hairline bg-surface-light dark:bg-surface-dark text-[11px] font-mono tabular-nums">

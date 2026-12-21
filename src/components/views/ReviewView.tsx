@@ -380,13 +380,13 @@ export function ReviewView({ appState, onRefresh }: ReviewViewProps) {
             </div>
             <ul className="space-y-2 text-muted-light dark:text-muted-dark text-[11px] leading-relaxed list-disc pl-4">
               <li>
-                <strong className="text-foreground">Probability & Statistics Focus:</strong> Complete Permutations & Combinations (PnC) before starting full mock testing.
+                <strong className="text-foreground">P&amp;S / PNC Deadline (24 Dec):</strong> Finish L9–19 (26h 25m left) before moving heavy DBMS load.
               </li>
               <li>
-                <strong className="text-foreground">DBMS Crash Course:</strong> Ensure the ~35h crash playlist is scheduled instead of the 92h full playlist to conserve 85.5 hours.
+                <strong className="text-foreground">DBMS 75h Deadline (29 Dec):</strong> 1 lecture/day through 24 Dec, lighter day on 25 Dec (L6–7), finish L21 on 29 Dec.
               </li>
               <li>
-                <strong className="text-foreground">End-Sem Window (16–27 Nov):</strong> Ensure Game Theory and Big Data Analytics have completed course readings before 16 Nov.
+                <strong className="text-foreground">DWM Deadline (31 Dec):</strong> 10h full course scheduled across Dec 30–31 after DBMS wraps up.
               </li>
             </ul>
           </div>

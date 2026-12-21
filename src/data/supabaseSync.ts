@@ -84,7 +84,6 @@ export async function ensureSupabaseBootstrapped(): Promise<string | null> {
       { user_id: defaultUserId, name: "Machine Learning", code: "ML", category: "gate_core", baseline: "neutral" },
       { user_id: defaultUserId, name: "Artificial Intelligence", code: "AI", category: "gate_core", baseline: "neutral" },
       { user_id: defaultUserId, name: "General Aptitude", code: "GA", category: "gate_general", baseline: "neutral" },
-      { user_id: defaultUserId, name: "ESE University Subjects", code: "ESE", category: "ese_only", baseline: "neutral" },
     ];
 
     const { data: subData } = await client
@@ -104,7 +103,6 @@ export async function ensureSupabaseBootstrapped(): Promise<string | null> {
         if (s.code === "ML") subjectCodeToIdMap["subj-ml"] = s.id;
         if (s.code === "AI") subjectCodeToIdMap["subj-ai"] = s.id;
         if (s.code === "GA") subjectCodeToIdMap["subj-aptitude"] = s.id;
-        if (s.code === "ESE") subjectCodeToIdMap["subj-ese"] = s.id;
       }
     }
 

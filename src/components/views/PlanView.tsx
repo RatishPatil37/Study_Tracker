@@ -433,7 +433,6 @@ export function PlanView({ appState, onRefresh }: PlanViewProps) {
                 <option value="independent_pyq" className="bg-background">Independent PYQ</option>
                 <option value="mock" className="bg-background">Full Mock (180m)</option>
                 <option value="analysis" className="bg-background">Mock Analysis</option>
-                <option value="ese" className="bg-background">End-Sem Subject</option>
                 <option value="revision" className="bg-background">Spaced Revision</option>
               </select>
             </div>
